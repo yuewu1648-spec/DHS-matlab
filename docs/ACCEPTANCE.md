@@ -502,3 +502,43 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\fixtures\tools\convert
 | 工作区隔离 | `bridge/test/isolation.test.mjs`（check_agent 内） | **PASS**：两个独立工作区、agent 源码零改动、越界拒绝 |
 | 完整套件 | `run_all_tests`（41 文件） | **41/41 PASS，743.9 s**（含新增 `test_blind_protocol` 2.5 s） |
 | 版本 | VERSION/package/CHANGELOG/MANIFEST | **0.15.0 MINOR**；新增 4 工具 + `blind/` 产物；旧工具契约不变 |
+
+### 7.25 0.16.0 BLIND-LIT 回归硬化（BL-1…BL-6，2026-11-23）
+
+| 验收项 | 方法 | 结果 |
+|---|---|---|
+| BL-1 触发词扫描 | 测试摘要含 "as a function of time" / "time delay in transport" | **PASS**：`start.ambiguities.missing={function_of,delay}`；goal 登记 2 条后 missing 清空 |
+| BL-1 stop 阻塞 | 未登记/高影响 open 时 status/stop | **PASS**：stop_reasons 含含糊表述；goal 后 `missing` 未清空时 freeze/stop 被拒 |
+| BL-2 耦合物种 | 摘要含 AMP/ΔG_ATP；分别缺登记/登记 | **PASS**：start/goal 检出 `AMP,dGATP`；登记 definition/unit/combination_only 后 missing 清空；缺登记 stop 被阻塞 |
+| BL-2 spec 校验 | `test_blind_spec_coupled.m`：algebraic AMP 无 metadata / 普通 spec / 登记后 / 缺 definition | **PASS**：`BMA_COUPLED_MISSING` → 普通 spec valid → 登记 valid → 缺 definition `BMA_COUPLED_INVALID` |
+| BL-3 等价类 | 乘积式(1 参数) vs Hill(5 参数)，max_rel_error=7.5e-16，ΔAICc=8 | **PASS**：action 登记 1 模块；缺登记时 freeze 报 `BMA_EQUIVALENCE_MISSING` |
+| BL-4 可辨识性动作 | `identifiability_actions.json` open IA1 → action 处置 | **PASS**：status open 1/1；写 resolution 后 open 0/1；open 时 freeze 报 `BMA_IDENTIFIABILITY_OPEN` |
+| BL-6 impossible 模板 | 缺 `data_needed` 的 impossible issue | **PASS**：round 阶段报 `BMA_ISSUE_INVALID`；补 data_needed 后才可关闭 |
+| BL-5 PDF 回退 | `pdfTextFallback` 对合成 PDF | **PASS**：PyMuPDF 抽出 >1000 字符并返回 warning（PyMuPDF 不可用时 skip） |
+| BL-5 DOI 回退 | 真实 Springer 双栏 `s00421-002-0676-3.pdf`（DOI 10.1007/s00421-002-0676-3） | **PASS**：本地摘要抽取失败 → `bma_blind_start` 自动 `doi_europepmc`，1686 字符；与 Europe PMC 元数据一致 |
+| 旧 0.15 协议兼容 | 加载真实 Mader 盲建 `protocol.json`（无 rules_version，16 refs/3 rounds/frozen） | **PASS**：`rules_version=0.15.0`；evaluateStop `can_stop=true`，未被 BL-1..BL-4 新门追溯阻塞 |
+| 插件冒烟 | `bridge/test/plugin-smoke.mjs` | **PASS**：24/24 注册；goal ambiguities → coupled_species → equivalence → identifiability open/resolved → freeze → stop → reveal → 8 维 compare |
+| 全量套件 | `run_all_tests`（42 文件） | **42/42 PASS，572.3 s**（含 `test_blind_protocol` 4.1 s、`test_blind_spec_coupled` 0.2 s） |
+| 安装自检 | `scripts/check_agent.ps1` | **7/7 PASS**：VERSION 0.16.0 / package 0.16.0 / manifest 374 文件 / bundle 已安装 / MATLAB backend / 插件冒烟 / 工作区隔离 |
+| 工作区隔离 | `scripts/check_isolation.ps1` | **PASS**：两个独立工作区、agent 源码零改动、越界 `BMA_WORKSPACE_ESCAPE` 拒绝 |
+| Bundle | remove + install | **0.16.0 已安装（link 到检出目录）**；返回 restart-required，重启 DSH 后新会话生效 |
+| 版本 | VERSION/package/CHANGELOG/MANIFEST | **0.16.0 MINOR**；旧 0.15 协议按 rules_version=0.15.0 兼容 |
+
+
+### 7.26 0.17.0 BLIND-LIT 词表泛化（去单篇特化，2026-11-24）
+
+| 验收项 | 方法 | 结果 |
+|---|---|---|
+| 默认词表（非 Mader） | `test_blind_generic_vocabulary`：`depends on` / `sigmoidal` / NADH/NAD+ / Ca2+ / two-pool | **PASS**：`function_of`（含 depends on）与 `threshold`（含 sigmoidal）触发；NADH/Ca 被识别；NADH/Ca 默认 `strict=false`（advisory） |
+| 自定义词表 | `vocabulary_json` 新增 `ultraslow` 词、`disable:["Cr"]` | **PASS**：`ultraslow` 被识别为 high/strict；`Cr` 被移除 |
+| spec 普通校验 | algebraic NADH 被 output 使用、无 metadata | **PASS**：`valid=true` + `BMA_SPEC_WARN_COUPLED_UNREGISTERED`（warning，不阻塞普通模型） |
+| spec strict 校验 | blind freeze 语义：`strict_coupled_pool=true` + `coupled_pool_ids=["NADH"]` | **PASS**：`BMA_COUPLED_MISSING`（error）；登记 `metadata.coupled_species` 后 valid |
+| 通量型 algebraic | Jox/Jgly 等 `mM/s` 变量 | **PASS**：不进入池候选（unit 含 `/`），不会被误要求登记 |
+| strict/advisory 门 | 默认核心磷酸池 strict、NADH/Ca advisory | **PASS**：`missing_strict` 阻塞，`missing_advisory` 只显示 |
+| 旧 0.16 协议 | 无 `missing_strict` 的协议 | 兼容：按 `missing` 处理（保持 0.16 原阻塞行为） |
+| 插件冒烟 | `bridge/test/plugin-smoke.mjs` | **PASS**：24/24；blind 全生命周期，goal ambiguities/coupled/equivalence/identifiability 门正常 |
+| 全量套件 | `run_all_tests`（43 文件） | **43/43 PASS，1253.9 s**（含 `test_blind_generic_vocabulary` 0.9 s、`test_blind_protocol` 19.9 s、`test_blind_spec_coupled` 0.4 s） |
+| 安装自检 | `scripts/check_agent.ps1` | **7/7 PASS**：VERSION 0.17.0 / package 0.17.0 / manifest 376 文件 / bundle 已安装 / MATLAB backend / 插件冒烟 / 工作区隔离 |
+| 工作区隔离 | `scripts/check_isolation.ps1` | **PASS**：两个独立工作区、agent 源码零改动、越界 `BMA_WORKSPACE_ESCAPE` 拒绝 |
+| Bundle | remove + install | **0.17.0 已安装（link 到检出目录）**；返回 restart-required，重启 DSH 后新会话生效 |
+| 版本 | VERSION/package/CHANGELOG/MANIFEST | **0.17.0 MINOR**；`bma.modelSpec.v1` 不变；旧 0.15/0.16 协议兼容 |

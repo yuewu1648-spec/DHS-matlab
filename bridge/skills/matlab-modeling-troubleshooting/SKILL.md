@@ -1,104 +1,124 @@
 ---
 name: matlab-modeling-troubleshooting
-description: bma_* 工具与 MATLAB 建模的常见错误码、单位/量纲、求解器刚性、负浓度、拟合失败、超时与可辨识性问题的排查手册；在工具报错或结果异常时加载。
+description: bma_* 工具与 MATLAB 建模的错误码、单位/量纲、求解器刚性、负浓度、拟合失败、超时、沙箱、自建 FEM/PDE 与盲建模门的排查手册；在工具报错或结果异常时加载。
 whenToUse: bma_* 返回 BMA_* 错误、仿真/拟合失败或结果不合理、RPC 超时、或需要判断"模型错了还是数据错了"时。
 ---
 
 # 故障排查手册
 
-## 错误码
+先定层级：工具/参数错误 → §1；单位/量纲 → §2；仿真/拟合 → §3/§4；文献 → §5；服务/沙箱 → §6/§7；自建数值 → §8；盲建模 → §9；交付 → §10。
+
+## 1. 错误码速查
+
+### 1.1 核心错误
 
 | 错误码 | 含义 | 处理 |
 |---|---|---|
-| `BMA_SPEC_INVALID` | 规格字段/引用不合法 | 看 errors[].path 与 hint，逐项修 |
-| `BMA_UNIT_UNKNOWN` | 单位不在单位词表 | 用 kb/units.json 支持的写法：nM/uM/mM/M、s/min/h/day、1/s、1/(uM*s)、uM/min、person、cell、1、um^2/s、mV、uA/cm^2、mS/cm^2 等 |
-| `BMA_RATE_INVALID` | 速率定律参数/物种/表达式非法 | 检查 kind、参数 id 是否存在、expression 只用白名单函数与已定义 id；`kind="matlab"` 时检查 `function` 是否在路径上、`arguments` 是否都是已知 id |
-| `BMA_RATE_DECLARED_UNIT` | `kind="matlab"` 的通量单位是**声明值**（函数体量纲无法推导） | 报告里写 declared，不要写成“推导”；声明单位与化学计量不一致时仍会报 `BMA_UNIT_MISMATCH` |
-| `BMA_UNKNOWN_ID` | stoichiometry/species/output 引用未定义 id | 先定义 variables/parameters，再在 reactions 引用 |
+| `BMA_SPEC_INVALID` | 规格字段/引用不合法 | 看 `errors[].path` 与 hint，逐项修 |
+| `BMA_SPEC_MISSING_FIELD` | 缺必填字段/单位/初值 | 按 path 补；BVP 有 `domain` 可省 `time`，DAE 可省 `reactions` |
+| `BMA_SPEC_INVALID_ID` / `BMA_SPEC_DUPLICATE_ID` | id 不是 `[A-Za-z][A-Za-z0-9_]*` / 重复 | 改 id；变量/参数/隔室/输出 id 全局唯一 |
+| `BMA_SPEC_UNKNOWN_ID` / `BMA_UNKNOWN_ID` | stoichiometry/rate/output 引用未定义 id | 先定义 variables/parameters/compartments |
+| `BMA_UNIT_UNKNOWN` | 单位不在单位词表 | 用 `kb/units.json` 写法：nM/uM/mM/M、s/min/h/day、1/s、1/(uM*s)、uM/min、person、cell、1、um^2/s、mV、uA/cm^2、mS/cm^2 等 |
+| `BMA_UNIT_MISMATCH`（警告） | 速率/参数/边界量纲不一致 | 按反应级数/公式推 k、vmax、km、De 的单位；`matlab` 速率看声明的 `unit` |
+| `BMA_RATE_INVALID` | 速率字段/kind/表达式非法 | 检查 kind、参数/物种 id；expression 只用白名单函数；`matlab` 速率检查 `function`、`arguments`、`unit` |
+| `BMA_RATE_DECLARED_UNIT` | `matlab` 速率单位是声明值 | 报告写 declared，不要写成“推导” |
+| `BMA_STOICH_INVALID` | 缺化学计量/系数为 0 或非数值 | 产物正、反应物负，系数非零 |
+| `BMA_BOUNDS_INVALID` | bounds 不是 `[lb,ub]`、lb>=ub、初值越界 | 修 bounds 或初值，拟合起点必须可行 |
+| `BMA_EVIDENCE_INVALID` | evidence type/quote 不合法 | type 取 `measured/estimated/assumed/fitted`；quote 逐字 |
+| `BMA_OUTPUT_INVALID` | output expression 为空/引用非法 | 只用 variables/parameters/compartments 与白名单函数 |
+| `BMA_DATASET_INVALID` | datasets 的 time/columns 不合法 | 列长度与 time 对齐；列名对应 output id |
+| `BMA_EXPR_CHAR` / `BMA_EXPR_FORBIDDEN` / `BMA_EXPR_SYNTAX` / `BMA_EXPR_UNKNOWN_ID` | 表达式字符/函数/语法/id 非法 | 只用 `+ - * / ^ exp log sqrt min max` 与已定义 id |
 | `BMA_NOT_IMPLEMENTED` | 该 MATLAB 模块/方法未安装 | 联系维护者；先用已有方法完成当前步骤 |
-| `BMA_TIMEOUT` | MATLAB 单次调用超时 | **不要自动重试**：桥接会重启服务并返回；先 `matlab_status` 看 `busy/last_timeout`，再用 `bma_cancel`（hard=true）确认恢复；缩小 multistart/time_end/参数集后重试 |
-| `BMA_SERVER_UNHEALTHY` | 服务刚超时/重启，暂不接受新调用 | 等几秒并 `matlab_status`；必要时 `bma_cancel`；不要并发重试 |
-| `BMA_CANCELLED` | 调用被 `bma_cancel`/重启中止 | 正常现象；确认服务健康后缩小任务重跑 |
-| `BMA_SERVER_ABSENT` | MATLAB 服务未运行 | 先调 matlab_status；仍失败报告用户 |
-| `BMA_SERVER_EXITED` | MATLAB 进程异常退出 | 重试一次；连续失败报告用户并保留日志路径 |
 
-## 单位/量纲
+### 1.2 spec warnings（不阻塞 valid，但必须处理）
+
+`valid=true` 仍可能出现：`BMA_SPEC_WARN_NO_EVIDENCE`、`NO_BOUNDS`、`BOUNDS_UNUSED`、`UNIT_CHECK_FAILED`、`COUPLED_UNREGISTERED`、`NO_ASSUMPTIONS`、`NO_OUTPUTS`、`NO_INITIAL`、`ALG_INITIAL`、`NO_PARAMS`、`EMPTY_ASSUMPTION`、`METADATA`、`RATE_WARN_ZERO_ORDER`。
+
+- 逐条修掉，或在报告/局限中说明；不要只看到 `valid=true` 就往下走。
+- `NO_EVIDENCE` 用 `bma_evidence_check` 复核；`COUPLED_UNREGISTERED` 见 §9/`model-spec.md`；`BOUNDS_UNUSED` 的 bounds 仍用于敏感性，可保留。
+
+### 1.3 模型类型
+
+| 错误码 | 处理 |
+|---|---|
+| `BMA_PDE_INVALID` | 1D MOL 用 slab/cylinder/sphere + 两条 `bc`；原生 2D 用 rectangle/circle/polygon，3D 用 box/stl；字段见 `bio-modeling-workflow skill 的 model-spec-kinds.md` |
+| `BMA_PDE_TOOLBOX_UNAVAILABLE` | PDE Toolbox 未授权；改 1D MOL 或让用户处理授权 |
+| `BMA_DDE_INVALID` | 检查 `delays:[{id,lag,unit}]`、`dde_mode`、`time.unit`；DDE 只支持 expression 速率，中性型用 `delay_deriv` |
+| `BMA_BVP_INVALID` | 检查 `domain:{x0,x1,n}`、`bc` 条数=变量数、side 只 left/right；只支持 expression 速率 |
+| `BMA_DAE_INVALID` | `dae.residuals` 条数=变量数；导数写 `<id>dot`；初值与约束自洽 |
+
+### 1.4 盲建模门
+
+- 封印/流程：`BMA_SEALED`、`BMA_NOT_STARTED`、`BMA_ALREADY_STARTED`、`BMA_ABSTRACT_NOT_FOUND`、`BMA_REFERENCE_UNKNOWN`、`BMA_NOT_FROZEN`、`BMA_NOT_REVEALED`、`BMA_COMPARE_INVALID`。
+- 笔记/停止：`BMA_NOTE_INVALID`、`BMA_QUOTE_NOT_FOUND`、`BMA_STOP_BLOCKED`、`BMA_MODEL_UNCHANGED`、`BMA_MODEL_INVALID`、`BMA_ISSUE_INVALID`。
+- BL-1…BL-4：`BMA_AMBIGUITY_MISSING/OPEN`、`BMA_COUPLED_MISSING`、`BMA_EQUIVALENCE_MISSING`、`BMA_IDENTIFIABILITY_MISSING/OPEN`。
+- 处理见 §9 与 `blind-literature-modeling skill 的 bl-gates.md`；不要为了过门去 force/换 run/改 `protocol.json`。
+
+### 1.5 服务/运维
+
+`BMA_TIMEOUT`、`BMA_SERVER_UNHEALTHY`、`BMA_CANCELLED`、`BMA_SERVER_ABSENT`、`BMA_SERVER_EXITED`、`BMA_SERVER_START_TIMEOUT`、`BMA_SERVER_START_FAILED`、`BMA_WORKER_START_FAILED`、`BMA_RPC_FAILURE`、`BMA_BAD_REQUEST`、`BMA_AUTH`、`BMA_INTERNAL`、`BMA_WORKSPACE_ESCAPE`。
+
+- 先 `matlab_status` 看 control/worker 的 `busy/queue/last_timeout/last_error/restarts/workspace_writable`；不要并发重试，不要手动 taskkill。
+- `BMA_WORKSPACE_ESCAPE`：`run_dir`/产物必须在会话工作目录内；需要外部产物时先写外部目录再 `bma_artifact_import`。
+
+## 2. 单位/量纲
 
 - 质量作用：二级反应 k 的单位必须是 `1/(浓度*时间)`，一级是 `1/时间`。
 - Hill/米氏：`vmax` 与反应通量同单位（浓度/时间 或 质量/时间），`k`/`km` 为浓度，`n` 无量纲。
 - 表达式中除法最常见错误：`beta*S*I/N` 要求 beta 是 1/时间、N 是同一浓度/计数单位。
 - 输出量单位必须与数据列单位一致，否则拟合数值正确但解释错误。
+- 数据时间单位与 `spec.time.unit` 不同：`bma_model_fit` 传 `options_json.time_unit`（工具换算）；`bma_model_validate_fit` 没有该参数，先换算/另存 CSV。
+- 热力学/功率/压强用 `kJ/mol`、`W/kg`、`mmHg`；质量摩尔浓度用 `mmol/kg`（≠ mM），并在 assumptions 说明 kg≈L 的近似。
 
-## 仿真
+## 3. 仿真
 
 - `ode15s` 适合刚性（酶结合、膜电位、快速可逆反应）；`ode45` 适合非刚性平滑系统。
-- 负浓度警告：检查速率符号/stoichiometry；允许极小负值时可报告中说明，但不要静默忽略。
+- 负浓度警告：检查速率符号/stoichiometry；允许极小负值时可报告中说明，但不要静默忽略；`signed:true` 的量不触发该告警。
 - 求解失败：缩短 `time_end`、增大 `rtol/atol`、换 solver、检查初值是否在物理范围（无 NaN/Inf）。
 - 振荡模型看不到振荡：核验 Hill 指数/时滞/降解项是否足够（如 Goodwin 单负反馈需 Hill 指数足够大）；再看时间窗是否包含瞬态。
+- 原生 PDE 超预算：先增大 `mesh.hmax`/降维/放宽 `max_seconds`；看返回的 `stats.nodes/elements/elapsed_s` 与 `budget`，不要盲目重跑。
 
-## 拟合
+## 4. 拟合
 
 - 报局部极小：增加 multistart、给更好初值（文献值）、缩窄 bounds、先固定部分参数。
 - 参数跑到边界：检查 bounds 是否合理；边界解通常意味着不可辨识或模型缺项。
 - CI 巨大/NaN：数据不足或参数冗余；报告不可辨识而不是隐藏。
-- 拟合完美但残差有结构：模型缺机制；比较竞争模型（bma_model_selection）而不是加参数。
+- 拟合完美但残差有结构：模型缺机制；比较竞争模型（`bma_model_selection`）而不是加参数。
+- 拟合指标好不等于可辨识：检查相关矩阵/条件数/剖面似然，报告组合量。
+- 残差有滞后/异方差：考虑 log 残差/加权最小二乘；不要用指标阈值掩盖模型缺项。
 
-## 文献解析
+## 5. 文献解析
 
-- 扫描版 PDF 无文本层：`warnings` 会提示；此时请用户提供文本版或手动录入关键数据，不要编造。
-- 数字抽取是候选：必须回原文 quote 核对单位/条件（温度、pH、物种）。
-- 表格识别失败：用 read 看 text.txt 表格区域，手动整理成 CSV。
+- 扫描版 PDF 无文本层：`warnings` 会提示；请用户提供文本版或手动录入关键数据，不要编造。
+- 纯矢量 PDF 可能 0 图：`figures.json` 只有 bitmap/caption；报告如实写“未能栅格化”，不要编造图内容。
+- 数字抽取是候选：必须回原文 quote 核对单位/条件（温度、pH、物种）；跨行下标已合并，仍用 `context` 复核。
+- 表格识别失败：用 `read` 看 `text.txt` 表格区域，手动整理成 CSV。
+- 双栏 PDF：看 `section_confidence` 与 low-confidence 计数；引用 heading 前回 `text.txt` 核对，句级 `sentence_id` 仍可用。
 
-## 交付前自检
+## 6. 服务、超时与 control/worker
 
-- [ ] spec validate=true
-- [ ] 模型能复现文献定性行为
-- [ ] 参数都有 evidence 或 assumed 标签
-- [ ] 拟合有指标 + CI + 可辨识性结论
-- [ ] 报告含假设、局限、复现路径
-- [ ] 没有未运行却被声称完成的步骤
+- 后端两个 MATLAB：control（`.bma/server`，轻调用：validate/spec/kb/status/evidence）与 heavy worker（`.bma/worker/server`，literature/analyze/simulate/fit/validation/report/codegen）。`matlab_status` 同时预热并报告两者；首次约 20–120 s。
+- worker 卡在不可中断 builtin 时，control 仍能 status/cancel；`bma_cancel(hard=true)` **只杀 worker**，control 不受影响；不要手动重启整个 MATLAB 或删 `.bma`。
+- `BMA_TIMEOUT` 不自动重试：worker 被杀后调用返回；先 status，再 `bma_cancel`，缩小 `multistart`/时间窗/参数集后重试。重复超时说明该任务不适合当前设置，记录降级。
+- `bma_model_analyze` 对高维/高非线性模型会跳过符号稳态，返回 `symbolic_skipped=true`、`analysis_mode="numeric_fallback"`；这是防卡死设计，用数值守恒零空间 + 多起点稳态 + 数值 Jacobian。只有小模型才 `options.symbolic="on"`；仍不可行时用 `bma_gate_waive(G6, reason, substitute, evidence)`，不要静默跳过。
+- `BMA_SERVER_UNHEALTHY`/`ABSENT`/`EXITED`：先 status/cancel；连续失败报告用户并保留日志路径。
+- 陈旧 RPC：server 启动会清理旧 IPC；仍卡住时先 status 确认 agent version，必要时只删 `<work_dir>/.bma/server/state.json`，不要删整个 `.bma`。
+- 长任务可在 `<work_dir>/.bma/server/cancel.flag` 写协作取消，让 Sobol 在样本间退出并返回部分结果。
+- 两个进程使用各自 `.tmp`（worker 在 `.tmp/worker-server/`），不要手工共享 prefdir；日志在各自 `matlab-stdout.log`/`server.log`。
 
+## 7. 沙箱、工作区与外部产物
 
-## 0.3.0：陈旧 RPC / 服务卡住
-
-- 若上一次调用导致 MATLAB 被强杀，新会话首次调用可能遇到旧 `state.json/outbox`。server 启动会清理陈旧 IPC；桥接层用 PID 判活并在 15 s 内快速重启，不再等满 240 s。
-- 仍卡住时：`bma_model_* ` 调用先 `matlab_status` 确认 agent version；必要时删除 `<work_dir>/.bma/server/state.json` 后重试（不要删除整个 `.bma` 运行目录）。
-- 长任务可写 `<work_dir>/.bma/server/cancel.flag`（桥接 `cancel()`）让 Sobol 在样本间退出，返回部分结果。
-
-
-## 0.5.0：超时/卡死/沙箱/数值自检
-
-### 卡死与健康
-- `matlab_status` 现在返回 `server: BUSY current_call…`、`queue`、`last_timeout`、`last_error`、`restarts`、`workspace_writable`。**BUSY 不等于死**：先看 `last_timeout`，再决定等或取消。
-- 超时后桥接会杀进程并重启，且**不重试**；原调用以 `BMA_TIMEOUT` 返回。不要连续重试同一调用；先 `bma_cancel` + `matlab_status`，再把 `multistart`/时间窗/参数集缩小。
-- `bma_model_analyze` 默认对高维/高非线性模型跳过 `solve/vpasolve`，返回 `symbolic_skipped=true`、`analysis_mode="numeric_fallback"`。这是防卡死设计；数值守恒零空间 + 多起点稳态 + 数值 Jacobian 可用。只有小模型才用 `options.symbolic="on"` 强制符号求解。
-- 如果 G6 仍不可行，用 `bma_gate_waive` 记录 reason/substitute/evidence；报告会显示，不能静默跳过。
-
-### 沙箱 ACL / pwsh
-- `SetNamedSecurityInfoW failed (Win32 5)` 或 `[sandbox: file access denied under workspace-write mode]` 是 DSH 沙箱 ACL 问题，不是 MATLAB 模型错误。先按 `diagnose-windows-sandbox-acl` 技能诊断；需要 `danger-full-access` 时让用户审批。
+- `SetNamedSecurityInfoW failed (Win32 5)` 或 `[sandbox: file access denied under workspace-write mode]` 是 DSH 沙箱 ACL 问题，不是 MATLAB 模型错误。若当前会话能加载 DSH 内置技能 `diagnose-windows-sandbox-acl`，先按它诊断；否则按三步自查：确认目标路径在会话工作目录内、用 `Get-Acl` 对比目标与父目录是否缺少当前用户写权限、不要自行改 ACL 或升级权限，把路径与错误原文报告用户审批。
 - PowerShell 执行策略错误：用 `-ExecutionPolicy Bypass` 或 `.cmd` 包装；仍失败时改用 `read/write` + `bma_*` 工具，不要把整个任务卡在 `pwsh` 上。
-- `.bma` 对 MATLAB 批处理不可写时：把外部产物写到 `external_artifact_dir`，再用 `bma_artifact_import` 导入；报告会自动收集 `artifacts/` 并内嵌图片。
+- `.bma` 对 MATLAB 批处理不可写时：把外部产物写到独立目录，再用 `bma_artifact_import` 导入；报告会自动收集 `artifacts/` 并内嵌图片。
+- `BMA_WORKSPACE_ESCAPE`：输入文件可在工作区外只读，但 `run_dir`/产物必须在工作区内；不要用绝对路径把报告图留在外面。
 
-### MATLAB PDE / 自建 FEM
-- 写任何自建 FEM/PDE 前，`bma_kb_search("PDE decsg geometry mesh")` 读取 `matlab_pde_toolbox_pitfalls`；求解后 `bma_kb_search("convergence residual")` 读取 `numerical_convergence_checklist`。
-- 最小自检：无源检验（f=0 时 u≈u_amb）、反应体积（V_isl>0 且接近解析值）、算子零空间、方向检验（R_max 翻倍监测点必须下降）、归一化残差、1-D/球解析对照、网格收敛。
-- 任何一项失败，先修几何/边界/符号/装配，不要继续拟合或调参；拟合会把物理错误吸收进参数。
+## 8. 自建 FEM/PDE 与 A2/A3
+
+- 写任何自建 FEM/PDE 前，`bma_kb_search("PDE decsg geometry mesh")` 读 `matlab_pde_toolbox_pitfalls`；求解后 `bma_kb_search("convergence residual")` 读 `numerical_convergence_checklist`。
+- 最小自检：无源检验（f=0 时 u≈u_amb）、反应体积（V_isl>0 且接近解析值）、算子零空间、方向检验（R_max 翻倍监测点必须下降）、归一化残差、1-D/球解析对照、网格收敛。任一项失败，先修几何/边界/符号/装配，不要继续拟合或调参。
 - `decsg` 的 `R-I1` 会把内嵌区域挖成洞；目标是“介质中包含胰岛”时用 `R+I1` 或保留独立 face，并用单元质心计数验证。
-
-## 0.6.0：control + heavy worker 双进程（彻底修复单线程卡死）
-
-- 后端现在有两个 MATLAB 进程：**control**（`.bma/server`，轻调用）与 **heavy worker**（`.bma/worker/server`，literature/analyze/simulate/fit/validation/report/codegen）。`matlab_status` 会同时预热并报告两者；`worker server: idle/BUSY` 是独立字段。
-- worker 卡在不可中断 builtin 时，control 仍能 `matlab_status`/`bma_cancel`；`bma_cancel(hard=true)` **只杀 worker**（下一次重调用惰性启动），control 不受影响。不要再手动重启整个 MATLAB 或删 `.bma`。
-- 超时语义不变：`BMA_TIMEOUT` 不自动重试，worker 被杀后调用返回；下一次重调用会自动启动新 worker。先看 `matlab_status` 的 worker 字段，再缩小任务。重复超时说明该重任务不适合在当前时间窗/参数化下运行，记录降级。
-- 首次 `matlab_status` 会并行启动两个 MATLAB（约 20–120 s）；之后两类调用都很快。若 worker 启动失败，control 仍可用，先读 `worker start_error`，必要时 `bma_cancel`。
-- 两个进程使用各自的 `.tmp` pref/temp/home（worker 在 `.tmp/worker-server/`），不要手工共享 prefdir。
-- 调试：control `<work_dir>/.bma/server/state.json`，worker `<work_dir>/.bma/worker/server/state.json`；日志在各自的 `matlab-stdout.log`/`server.log`。
-
-## 0.8.2：A2/A3 求解器前置门（写循环之前）
-
-> 来源：`E:\matlab建模\胰岛\NUMERICAL_PITFALLS.md` 的 A2（雅可比方向导数）与 A3（方程残差验收）。只放实现层检查，不含模型/复现结论。
-
-- **触发条件**：任何自写 Newton/Picard/定点/`fsolve`/`fmincon` 包装、时间步/参数延拓循环、自建 FEM/PDE 装配。**先跑预检，再写循环**；预检失败时禁止写循环、禁止扫描/拟合。
+- **触发条件**：任何自写 Newton/Picard/定点/`fsolve`/`fmincon` 包装、时间步/参数延拓循环、自建 FEM/PDE 装配。先跑 A2/A3，再写循环；预检失败时禁止写循环、禁止扫描/拟合。
 - **A2 雅可比方向导数**：J 与 R 必须同源（同一套单元/权重/符号）。模板：
 
 ```matlab
@@ -114,14 +134,23 @@ err = norm(r1 - R(u) - eps*J*du) / max(norm(r1), realmin);
 - **循环内**：每个接受步报告 `r_rel` 与步长；不能只报 `exitflag`/`||Δu||`。若残差卡在 1e-2 或方向导数误差 >1e-5，先修装配/边界/符号/权重，不要换 solver 掩盖。
 - **PDE Toolbox 内置 `solvepde`**：没有自定义 J，A2 用制造解/无源解析对照，A3 用残差或制造解误差；一旦自写装配或循环，A2+A3 都必须做。
 
-## 0.15.0：BLIND-LIT 盲建模错误排查
+## 9. 盲建模排查
 
-- **`BMA_SEALED`**：不是 bug，是协议在保护主文献。不要重试 `bma_literature_ingest`、不要换 run 或换 work_dir 绕过。建模期间只读 `blind/primary_abstract.md`；完成 stop 后用 `bma_blind_reveal action:"reveal"` 解封。若在别的 run 里误触发，那是工作区级封印登记（`.bma/blind/seals.json`）在生效。
-- **`BMA_ABSTRACT_NOT_FOUND`**：摘要无法可靠单独提取（扫描件、无 Abstract 标题、双栏错位）。把只含摘要的 UTF-8 文本写入文件，用 `abstract_path` 传给 `bma_blind_start`；不要自己从正文截取。
-- **`BMA_QUOTE_NOT_FOUND`**：note 里的 quote 在参考文献原文中找不到。打开 `blind/refs/<id>/text.txt`（note 返回的 `verification.text_path`），逐字复制；不要转述、不要跨列拼接。若参考文献是扫描件/无文本，改 `depth:"citation_only"` + `access_limited_reason`，并把它作为证据缺口写进自检 issue。
-- **`BMA_NOTE_INVALID`**：常见原因：quote<6、claim<15、relevance.question_link<30、citation_only 缺 reason、no_modeling_content 缺 ≥80 字理由。按报错字段补。
-- **`BMA_STOP_BLOCKED`**：按返回的 reasons 全量处理：补 goal、补读/覆盖参考文献、增加自检轮次、关闭 open 问题、给 impossible 的 why_general、给 over_budget 的 2× 预算、`freeze` 模型。不要 force（没有 force）。
-- **`BMA_MODEL_UNCHANGED`**：声明 `fix_kind:"model"` 但 spec hash 没变。真正修改/重建 spec 后提交新的 `model_specs`；若只是改证据/报告，把 `fix_kind` 改成 evidence/report。
-- **`BMA_MODEL_INVALID`**：freeze/round 的 spec 未通过 `bma_model_validate`。先修 spec 到 `valid=true`，再冻结。
-- **`BMA_NOT_REVEALED`**：`compare` 之前必须先 `reveal`；`reveal` 之前必须 stop 通过且模型冻结。
-- **`BMA_NOT_STARTED`**：run 里没有 `blind/protocol.json`；先 `bma_blind_start`。`bma_blind_note/check/reveal` 必须显式传 `run_dir`，不会自动新建 run。
+- **`BMA_SEALED`**：不是 bug，是协议在保护主文献。不要重试 `bma_literature_ingest`、不要换 run 或换 work_dir 绕过。建模期间只读 `blind/primary_abstract.md`；完成 stop 后用 `bma_blind_reveal action:"reveal"` 解封。别的 run 误触发是工作区级封印登记（`.bma/blind/seals.json`）在生效。
+- **`BMA_ABSTRACT_NOT_FOUND`**：把只含摘要的 UTF-8 文本写入文件，用 `abstract_path` 传给 `bma_blind_start`；不要从正文截取。
+- **`BMA_QUOTE_NOT_FOUND`**：打开 `blind/refs/<id>/text.txt` 逐字复制；不要转述/跨列拼接。扫描件/无文本改 `depth:"citation_only"` + `access_limited_reason`，并登记证据缺口。
+- **`BMA_NOTE_INVALID`**：常见原因 quote<6、claim<15、relevance.question_link<30、citation_only 缺 reason、no_modeling_content 缺 ≥80 字理由。
+- **`BMA_STOP_BLOCKED`**：按 reasons 全量处理：补 goal、补读/覆盖参考文献、增加轮次、关闭 open 问题、给 impossible 的 why_general、给 over_budget 的 2× 预算、freeze 模型；没有 force。
+- **`BMA_MODEL_UNCHANGED`**：`fix_kind:"model"` 但 spec hash 未变；真正改/重建 spec 后提交新 `model_specs`，或改 `fix_kind`。
+- **`BMA_MODEL_INVALID`**：freeze/round 的 spec 未通过 validate；先修到 `valid=true`。
+- **`BMA_NOT_REVEALED`/`BMA_NOT_FROZEN`/`BMA_NOT_STARTED`/`BMA_ALREADY_STARTED`**：按工具返回的 next 步骤做；`bma_blind_note/check/reveal` 必须显式传 `run_dir`，不会自动新建 run。
+- **BL-1…BL-4 门**：`BMA_AMBIGUITY_MISSING/OPEN`、`BMA_COUPLED_MISSING`、`BMA_EQUIVALENCE_MISSING`、`BMA_IDENTIFIABILITY_MISSING/OPEN` 按 `bma_blind_check action:"status"` 的 missing/open 逐项补；`BMA_ISSUE_INVALID` 补 `data_needed`/字段。细节见 `blind-literature-modeling skill 的 bl-gates.md`。
+
+## 10. 交付前自检
+
+- [ ] spec `valid=true`，warnings 已逐条处理；`bma_evidence_check` 的 `missing=0`。
+- [ ] 结构分析完成或有 G6 waiver；自写求解器有 `artifacts/solver_preflight.json`。
+- [ ] 拟合有指标 + CI + 可辨识性结论；`bma_model_validate_fit` 或 waiver。
+- [ ] 文献图复现矩阵每个 panel 有 status（quantitative/qualitative/not_reproduced）；未复现有 reason + unblock。
+- [ ] 报告标注验证强度 ①/②/③；没有把同数据拟合称为验证。
+- [ ] 报告含假设、局限、复现路径；warnings 已处理；没有未运行却被声称完成的步骤。

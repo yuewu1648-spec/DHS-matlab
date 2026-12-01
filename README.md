@@ -12,7 +12,7 @@
       │
       ▼
 DSH agent loop（DeepSeek + 生物建模方法论 + 质量门）
-      │  bma_* 工具（24 个）
+      │  bma_* 工具（25 个）
       ▼
 bridge（Node 插件）──文件式 JSON-RPC──► MATLAB R2024a 常驻服务
                                           ├─ +spec   规格校验/单位/量纲
@@ -61,7 +61,7 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 | `matlab/+bma/` | MATLAB 核心包：spec/model/fit/validate/plot/report/io/run/kb/server/codegen/simbiology/util |
 | `matlab/tests/` | MATLAB 单元/集成/契约测试（`run_all_tests.m`） |
 | `kb/` | 知识库：13 个机制 archetype + 12 条第一性原理 + ontology + 单位表 |
-| `bridge/` | DSH 插件包：24 个 `bma_*` 工具、MATLAB 桥、preset、skills |
+| `bridge/` | DSH 插件包：25 个 `bma_*` 工具、MATLAB 桥、preset、skills |
 | `spec/examples/` | 3 个模型规格样例 + 合成数据 + 真值 |
 | `tests/fixtures/literature/` | 3 篇原创验收文献（md/txt/html/docx/pdf）+ 数据 + 期望事实 |
 | `tests/e2e/` | 工具层 E2E、headless agent E2E、验收断言 |
@@ -81,6 +81,7 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 - **交付**：自包含 HTML + Markdown 报告（方程、参数证据表、假设、拟合/可辨识性、验证、图、局限、复现命令、质量门豁免）、模型卡、独立 MATLAB ODE 代码、可选 SimBiology 导出；`extra_sections` 支持 `.json/.md` 路径与 Markdown 图片内嵌；`bma_artifact_import` 把外部产物导入 `artifacts/`。
 - **文献解析**：PDF/DOCX/TXT/MD/HTML → 章节/数值事实（值+单位+上下文+位置）/表格，带字符偏移溯源；双栏/碎片分节返回 `section_confidence` 警告。
 - **BLIND-LIT 盲建模（0.15.0）**：只用主文献摘要 + 全部参考文献重建摘要提出的问题/目标；主文献全文由两层封印（run + 工作区 SHA-256 登记）阻止 ingest；逐篇参考文献笔记做逐字 quote 核验；自检台账强制多轮、伪修复拒绝、impossible/over_budget 论证；stop 后可选解封做 8 维模型对照并输出报告小节。
+- **BLIND-LIT 回归硬化（0.16.0，BL-1…BL-6）**：摘要含糊表述登记（候选解释+判别实验）、代数耦合物种清单与 spec 校验、速率等价类+简约性、可辨识性→动作 artifact、DOI/PyMuPDF 抽取回退、impossible 必填 `data_needed`；这些门在 freeze/stop 前强制执行。
 - **知识库**：13 archetype（酶动力学…趋化）+ 14 原理（质量作用、守恒、量纲、QSSA、Hill、Fick、Nernst、热力学、随机性、网络基序、稳定性/Hopf、R0、MATLAB PDE 陷阱、数值收敛自检）+ 单位表 + 本体。
 
 ## 版本与工作区隔离
@@ -97,6 +98,25 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
   agent 源码零改动、越界路径被拒绝。
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
+
+## 0.17.0（BLIND-LIT 词表泛化：去单篇文献特化）
+
+- **BL-1/BL-2 可配置词表**：新增 `vocabulary_json`（`ambiguity_terms` / `coupled_species` / `disable`），解析后的词表写入 `blind/protocol.json`；默认词表覆盖 `as a function of`/`depends on`/`delay`/`sigmoid*`/`saturat*`/`two-pool`/`hysteresis`/`biphasic`/`feedback` 等，并识别 NADH/NADPH/GSH/Ca/Mg 池。
+- **strict/advisory 分级**：高影响触发词与核心磷酸池（AMP/PCr/Pi/ΔG_ATP/ΦΔG）未登记才阻塞；threshold/saturation/compartment/hysteresis/biphasic 与 Cr/NADH/Ca 等默认 advisory，只显示不阻塞，可由 `vocabulary_json` 改为 strict。
+- **spec 校验去硬编码**：普通 `bma_model_validate` 对浓度型 algebraic 物种未登记只 warning；blind freeze 传 strict 模式与协议池 id 才 error；通量型 algebraic（mM/s）不误判为池物种。
+- 兼容：MINOR，`bma.modelSpec.v1` 不变；旧 0.16 协议无 `missing_strict` 时按原 `missing` 行为兼容；新增 `test_blind_generic_vocabulary` 非 Mader 回归。
+- 详细见 `docs/BLIND_PROTOCOL.md` §1.2 与 CHANGELOG。
+
+## 0.16.0（BLIND-LIT 回归硬化：BL-1…BL-6）
+
+- **BL-1 含糊表述**：`bma_blind_check action:"goal"` 扫描摘要的 `as a function of` / `time delay` / `threshold` / `compartment` / `feedback`；每条必须给逐字 quote + ≥2 候选解释 + 判别实验 + 选定理由；missing 或高影响 open 阻塞 freeze/stop。
+- **BL-2 耦合物种**：`action:"coupled_species"` 登记 AMP/PCr/Pi/ΔG_ATP/ΦΔG/Cr 的 definition/unit/basis/`combination_only`；`bma_model_validate` 对 algebraic 池物种未登记报 error（`BMA_COUPLED_MISSING`），并支持 `metadata.coupled_species`。
+- **BL-3 等价类+简约性**：`action:"equivalence"` 提交 ≥2 个观测等价写法、`max_rel_error≤1e-8`、参数个数与 ΔAICc；ΔAICc≥8 必须选最简；freeze 门强制。
+- **BL-4 可辨识性→动作**：`bma_model_identifiability` 自动写 `artifacts/identifiability_actions.json`；`action:"identifiability"` 逐条 folded/reported_combination/accepted_limitation；open 动作阻塞 freeze/stop。
+- **BL-5 抽取回退**：摘要 `abstract_path → 本地 → DOI（Europe PMC→Crossref）`；PDF 损坏/无文本时 PyMuPDF 文本回退。真实 Mader 2003 双栏 PDF 实测本地失败→DOI 回退 1686 字符。
+- **BL-6 impossible 模板**：新协议 impossible 必填 `data_needed`（需要什么数据/实验才能解）；summary 问题台账写“所需数据”。
+- 兼容性：MINOR，`bma.modelSpec.v1` 不变；旧 0.15 blind 协议按 `rules_version=0.15.0` 加载、不追溯新门；工具名/必填参数不变。
+- 测试：`test_blind_protocol` 扩展、新增 `test_blind_spec_coupled`；plugin-smoke 24/24 + 全生命周期；全量结果见 `docs/ACCEPTANCE.md` §7.25。
 
 ## 0.15.0（BLIND-LIT：只用摘要 + 全部参考文献的盲建模协议）
 
@@ -268,7 +288,7 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 
 - [docs/DESIGN.md](docs/DESIGN.md) — 架构、模型规格、RPC 协议、模块契约、验收标准
 - [docs/USAGE.md](docs/USAGE.md) — 安装、preset 使用、故障排查、手动验收步骤
-- [docs/TOOL_REFERENCE.md](docs/TOOL_REFERENCE.md) — 24 个 bma_* 工具与 MATLAB 方法参考
+- [docs/TOOL_REFERENCE.md](docs/TOOL_REFERENCE.md) — 25 个 bma_* 工具与 MATLAB 方法参考
 - [docs/BLIND_PROTOCOL.md](docs/BLIND_PROTOCOL.md) — BLIND-LIT 盲建模协议、数据模型与停止判据
 - [docs/MODELING_METHODOLOGY.md](docs/MODELING_METHODOLOGY.md) — agent 的建模方法论与质量门
 - [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) — 验收矩阵、测试与限制
@@ -295,7 +315,7 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 | 集成测试（4 文件：契约/文献/拟合工具面/全链路） | **4/4 PASS** | `matlab/tests/test_integration_*.m`；3 模型 × 8 步全链路，参数恢复 R²≥0.999 |
 | 工具层 E2E（原有 15 个 `bma_*` 等价 RPC，31 项断言） | **31/31 PASS** | `tests/e2e/artifacts/tool-layer-20261114-003431/summary.md`；0.6.0 下 control server 直连复跑 |
 | 0.15.0 BLIND-LIT 盲建模 | **1/1 PASS** | `matlab/tests/test_blind_protocol.m`：两层封印、quote 拒绝、coverage、伪修复拒绝、2× 预算、freeze/stop、reveal/compare、abstract_path、题录-only limited |
-| 插件冒烟（24 个工具 + control/worker） | **PASS** | `bridge/test/plugin-smoke.mjs`：24/24 注册、status 报告 worker idle、2D PDE Toolbox 原生调用、blind 全生命周期（start/note/goal/round/freeze/stop/reveal/compare）与封印拒绝 |
+| 插件冒烟（25 个工具 + control/worker） | **PASS** | `bridge/test/plugin-smoke.mjs`：25/25 注册、2D PDE Toolbox 原生调用、evidence quote 核验、blind 全生命周期（goal ambiguities/coupled_species/equivalence/identifiability/round/freeze/stop/reveal/compare）与封印拒绝 |
 | DSH 插件挂载（headless profile） | **PASS**（无 "entry did not activate"） | `tests/e2e/headless.mount.patch.yml` |
 | 独立 MATLAB 全链路 demo | **PASS** | `matlab/examples/demo_end_to_end.m` |
 | 真实 LLM 端到端 | 需 DSH 会话（人工 2 分钟） | `docs/USAGE.md` §5、`tests/e2e/desktop_preset_acceptance.md` |

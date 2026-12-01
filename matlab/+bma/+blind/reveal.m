@@ -40,7 +40,7 @@ if strcmpi(char(p.status), 'revealed')
             char(getStr(p.reveal, 'revealed_at', '')));
     end
 end
-st = bma.blind.internal.evaluateStop(p);
+st = bma.blind.internal.evaluateStop(p, runDir);
 if ~st.can_stop
     error('bma:blind:stop_blocked', ...
         ['解封前必须先通过停止判据（自检轮次、参考文献覆盖、问题封闭、模型冻结）。' ...

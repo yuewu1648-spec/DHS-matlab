@@ -552,7 +552,7 @@ Skills（`bridge/skills/`，按需加载）：
    - **降级路径（无 LLM）**：工具层 E2E `tests/e2e/tool_layer_e2e.ps1` 覆盖原有 15 个 `bma_*` 等价 RPC 方法；0.5.0 新增的 `bma_cancel`/`bma_artifact_import`/`bma_gate_waive` 由 `bridge/test/resilience.test.mjs` 与 `matlab/tests/test_upgrade_050.m` 覆盖。MATLAB 测试全绿 + 工具层 E2E 通过作为无 LLM 环境的验收证据。
    - 插件挂载验证：`dsh --profile headless --patch tests/e2e/headless.mount.patch.yml` 应无 "entry did not activate" 警告（本次已通过；仅剩凭据错误）。
 7. **独立 MATLAB 使用**：`matlab/examples/demo_end_to_end.m` 不依赖 DSH，在 MATLAB 中完成一次建模全流程。
-8. **BLIND-LIT**：`matlab/tests/test_blind_protocol.m` 覆盖摘要封印（本 run + 新 run）、逐字 quote 校验、coverage、goal/round 校验、fix_kind=model 的 hash 变化、over_budget 2× 阈值、freeze/stop、reveal/compare、abstract_path 兜底与题录-only limited；`bridge/test/plugin-smoke.mjs` 注册 24 工具并端到端跑 blind start/note/check + 封印拒绝。
+8. **BLIND-LIT**：`matlab/tests/test_blind_protocol.m` 覆盖摘要封印（本 run + 新 run）、逐字 quote 校验、coverage、goal/round 校验、fix_kind=model 的 hash 变化、over_budget 2× 阈值、freeze/stop、reveal/compare、abstract_path 兜底与题录-only limited；`bridge/test/plugin-smoke.mjs` 注册 25 个工具并端到端跑 evidence 核验、blind start/note/check + 封印拒绝。
 
 ---
 

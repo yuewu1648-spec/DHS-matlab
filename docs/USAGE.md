@@ -65,7 +65,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install_bundle.ps1
 直到剩余问题只能是原理不可解或极度过预算；最后再解封对照原文献模型。
 ```
 
-Agent 会：`bma_blind_start`（只返回摘要，封印主文献）→ `bma_blind_check action:"goal"` → 逐篇 `bma_blind_note`（quote 逐字核验）→ 建模/仿真/拟合 → 多轮 `bma_blind_check action:"round"` → `freeze`/`stop` →（可选）`bma_blind_reveal` 解封并 8 维对照。
+Agent 会：`bma_blind_start`（只返回摘要，封印主文献）→ `bma_blind_check action:"goal"`（含摘要含糊表述 ambiguities）→ `action:"coupled_species"` → 逐篇 `bma_blind_note`（quote 逐字核验）→ 建模/仿真/拟合 → `bma_model_identifiability` + `action:"identifiability"` → `action:"equivalence"` → 多轮 `action:"round"` → `freeze`/`stop` →（可选）`bma_blind_reveal` 解封并 8 维对照。
+
+0.16.0 起这些门是强制的：摘要含糊表述未登记、耦合物种缺定义、等价类/简约性缺失、可辨识性动作仍 open、impossible 缺 `data_needed` 都会阻止 freeze/stop。摘要自动抽取失败时可用 `abstract_path` 提供只含摘要的文本；损坏/无文本 PDF 会自动走 PyMuPDF 回退，摘要会尝试 DOI→Europe PMC/Crossref。
+
+0.17.0 起 BL-1/BL-2 词表可配置：`bma_blind_start` 的 `vocabulary_json` 可增删 `ambiguity_terms` / `coupled_species`、`disable` 某些默认项；默认词表是通用的（不是某一篇文献专用），高影响/核心池 strict，其余 advisory。领域特殊术语建议通过 `vocabulary_json` 显式加入并设 `strict:true`。
 
 手动验证（不经过 LLM）：
 

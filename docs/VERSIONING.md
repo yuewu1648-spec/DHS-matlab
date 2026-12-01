@@ -40,7 +40,7 @@
    - `plugin_manager install_bundle { target: "E:\matlab系统建模\bridge" }`
 4. **自检**：
    ```powershell
-   .\scripts\check_agent.ps1        # 版本一致 / manifest / bundle / MATLAB 后端 / 15 工具冒烟
+   .\scripts\check_agent.ps1        # 版本一致 / manifest / bundle / MATLAB 后端 / 25 工具冒烟 / skill 一致性
    .\scripts\check_isolation.ps1    # 工作区隔离（两个独立工作区 + agent 源码零改动 + 越界拒绝）
    ```
    两者都必须全绿。
@@ -85,4 +85,10 @@
 - **MATLAB**：基线 R2024a；提高最低版本按 MINOR（若影响工具箱授权则 MAJOR）。
 - **0.14.0（原生 PDE 硬化，MINOR）**：`bma_pde_simulate` 只增可选参数 `enforce_budget` / `chunk_seconds`；`max_seconds` 语义**不变**（仍是事后告警；MATLAB 未提供可中断接口），`res.budget` 只增并如实标注 `advisory=true/interruptible=false`；`steady:true` 由抛物推进改为椭圆直接求解；新增 `scripts/pde_watchdog.ps1` 提供真正的硬预算（子进程 + 强杀）；返回结构只增 `budget` / `diagnostics`。同版本修复 `startup_bma.m` 的根目录解析（属 PATCH 级 bug fix，随本次发版一并交付）。
 - **0.15.0（BLIND-LIT 盲建模，MINOR）**：新增 4 个工具 `bma_blind_start/note/check/reveal` 与 RPC 方法 `blind.*`；新增 `<run_dir>/blind/` 产物（协议/摘要/参考文献缓存/笔记/自检台账/停止摘要/对照）与工作区级 `<work_dir>/.bma/blind/seals.json` 封印登记；`bma.io.ingest` 增加封印拒绝（无协议时行为不变）；新增 `bma.util.sha256File`（artifact import 复用，行为不变）；旧工具名/参数/返回结构不变。停止判据、封印语义、数据模型见 `docs/BLIND_PROTOCOL.md`。
+- **0.16.0（BLIND-LIT 回归硬化，MINOR）**：`blind/protocol.json` 新增 `rules_version`（新协议 0.16.0；旧协议缺省按 0.15.0 加载，不追溯新门）与 `question.ambiguities`/`coupled_species`/`equivalence`/`identifiability`；`bma_blind_check` 新增 action `coupled_species`/`equivalence`/`identifiability`，`goal` 增 `ambiguities`；`bma_model_identifiability` 增写 `artifacts/identifiability_actions.json`；`bma.spec.validate` 新增可选第三参数与 `metadata.coupled_species` 校验（algebraic 池物种未登记为 error，普通 ODE 规格不受影响）；`bma_blind_start` 增可选 `doi`/`abstract_fallback`/`network_timeout`/`min_equivalence_modules`，摘要 DOI 元数据回退（Europe PMC → Crossref），PDF 文本 PyMuPDF 回退；新协议 `impossible` 必填 `data_needed`。旧工具名/必填参数不变；`bma.modelSpec.v1` 不变。
+- **0.17.0（BLIND-LIT 词表泛化，MINOR）**：新增 `blindVocabulary` 与 `bma_blind_start` 的 `vocabulary_json`（`ambiguity_terms`/`coupled_species`/`disable`）；默认触发词与池物种扩展；检测项新增 `strict`，非 strict 进入 `missing_advisory` 不再阻塞；`bma.spec.validate` 去掉固定 `poolIds`，普通校验只 warning、blind strict 模式才 error，`coupled_pool_ids` 由协议传入；`blind/protocol.json` 只增 `vocabulary` 与 `*.missing_strict`。旧 0.16 协议无 `missing_strict` 时按 `missing` 兼容。
+- **0.18.0（证据核验，MINOR）**：新增 `bma_evidence_check`（RPC `evidence.check`，共 25 个工具）与 `bma.evidence.check`；只读 run 的 `text.txt` 与 spec，不写产物、不改 spec；旧工具名/必填参数/返回不变；`bma.modelSpec.v1` 不变。
+- **0.18.1（fit time_unit，PATCH）**：`bma_model_fit` 的 `options.time_unit` 真正生效（`bma.fit.timeFactor` 换算到 `spec.time.unit`）；未传时仍按 spec 单位解释时间列；fitResult 只增 `data` provenance 字段；`bma.modelSpec.v1` 不变。
+- **0.18.2（workflow 重组 + resolveModel 修复，PATCH）**：`bio-modeling-workflow` 去掉版本节、按当前行为合并；`bma.fit.resolveModel` 改用 `which` 解析 `bma.model.build`，直接传 spec 可用；无工具/spec schema 变化。
+- **0.18.3（skill 去版本化收尾，PATCH）**：`matlab-modeling-troubleshooting`/`bio-model-report`/`model-fit-identifiability` 去掉版本追加节并按当前行为重组；无工具/spec schema 变化。
 - **知识库**：archetype/principle 的 `id` 稳定；删除或重命名按 MINOR 记录在 CHANGELOG。

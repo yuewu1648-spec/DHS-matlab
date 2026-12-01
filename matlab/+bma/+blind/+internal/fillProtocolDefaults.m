@@ -9,6 +9,16 @@ end
 if ~isfield(p, 'schema') || isempty(p.schema)
     p.schema = 'bma.blindProtocol.v1';
 end
+if ~isfield(p, 'rules_version') || isempty(p.rules_version)
+    % Protocols written before 0.16.0 lack the stricter BL-1..BL-6 fields;
+    % keep them loadable and do not retroactively block historical runs.
+    p.rules_version = '0.15.0';
+end
+if ~isfield(p, 'vocabulary') || ~isstruct(p.vocabulary)
+    p.vocabulary = bma.blind.internal.blindVocabulary();
+else
+    p.vocabulary = bma.blind.internal.blindVocabulary(p.vocabulary);
+end
 if ~isfield(p, 'status') || isempty(p.status)
     p.status = 'sealed';
 end
@@ -53,6 +63,9 @@ end
 if ~isfield(p.options, 'budget_seconds') || isempty(p.options.budget_seconds)
     p.options.budget_seconds = 0;
 end
+if ~isfield(p.options, 'min_equivalence_modules') || isempty(p.options.min_equivalence_modules)
+    p.options.min_equivalence_modules = 1;
+end
 
 if ~isfield(p, 'question') || ~isstruct(p.question)
     p.question = struct('question', '', 'objective', '', ...
@@ -66,6 +79,50 @@ if ~isfield(p.question, 'out_of_scope')
     p.question.out_of_scope = {};
 end
 p.question.out_of_scope = asCellstr(p.question.out_of_scope);
+if ~isfield(p.question, 'ambiguities')
+    p.question.ambiguities = {};
+end
+p.question.ambiguities = bma.blind.internal.asStructList(p.question.ambiguities);
+if ~isfield(p.question, 'ambiguity_scan') || ~isstruct(p.question.ambiguity_scan)
+    p.question.ambiguity_scan = struct('detected', {{}}, 'missing', {{}}, ...
+        'scanned_at', '');
+end
+p.question.ambiguity_scan.detected = bma.blind.internal.asStructList( ...
+    getFieldOr(p.question.ambiguity_scan, 'detected', {}));
+p.question.ambiguity_scan.missing = asCellstr( ...
+    getFieldOr(p.question.ambiguity_scan, 'missing', {}));
+if ~isfield(p.question.ambiguity_scan, 'missing_strict')
+    % 0.16 protocols blocked on every missing term; preserve that behavior.
+    p.question.ambiguity_scan.missing_strict = p.question.ambiguity_scan.missing;
+end
+p.question.ambiguity_scan.missing_strict = asCellstr( ...
+    getFieldOr(p.question.ambiguity_scan, 'missing_strict', {}));
+
+if ~isfield(p, 'coupled_species') || ~isstruct(p.coupled_species)
+    p.coupled_species = struct('entries', {{}}, 'detected', {{}}, ...
+        'missing', {{}}, 'scanned_at', '');
+end
+p.coupled_species.entries = bma.blind.internal.asStructList( ...
+    getFieldOr(p.coupled_species, 'entries', {}));
+p.coupled_species.detected = bma.blind.internal.asStructList( ...
+    getFieldOr(p.coupled_species, 'detected', {}));
+p.coupled_species.missing = asCellstr( ...
+    getFieldOr(p.coupled_species, 'missing', {}));
+if ~isfield(p.coupled_species, 'missing_strict')
+    p.coupled_species.missing_strict = p.coupled_species.missing;
+end
+p.coupled_species.missing_strict = asCellstr( ...
+    getFieldOr(p.coupled_species, 'missing_strict', {}));
+
+if ~isfield(p, 'equivalence')
+    p.equivalence = {};
+end
+p.equivalence = bma.blind.internal.asStructList(p.equivalence);
+
+if ~isfield(p, 'identifiability') || ~isstruct(p.identifiability)
+    p.identifiability = struct('actions_path', '', 'open', 0, 'total', 0, ...
+        'checked_at', '');
+end
 
 if ~isfield(p, 'references')
     p.references = {};
@@ -120,6 +177,15 @@ end
 
 if ~isfield(p, 'reveal')
     p.reveal = [];
+end
+end
+
+% ---------------------------------------------------------------------------
+function v = getFieldOr(s, f, d)
+if isstruct(s) && isfield(s, f) && ~isempty(s.(f))
+    v = s.(f);
+else
+    v = d;
 end
 end
 

@@ -297,11 +297,163 @@ try
 catch err
     r.warnings{end+1} = sprintf('可辨识性表写入失败：%s', err.message);
 end
+
+% BL-4（0.16.0）：把可辨识性结果转成可执行的处置清单，供 blind freeze/stop 门控。
+% 产物位于 <run_dir>/artifacts/identifiability_actions.json；没有 run_dir 时
+% （独立 MATLAB 调用）只在返回值里给出内存结构，不落盘。
+if isfield(opts, 'run_dir') && ~isempty(opts.run_dir)
+    try
+        actionsDoc = buildIdentifiabilityActions(r, m);
+        actionsPath = fullfile(char(opts.run_dir), 'artifacts', ...
+            'identifiability_actions.json');
+        bma.util.ensureDir(fileparts(actionsPath));
+        bma.util.writeJsonAtomic(actionsPath, actionsDoc);
+        r.identifiability_actions_path = bma.util.relPath(workDir, actionsPath);
+        r.identifiability_actions_open = countOpenActions(actionsDoc);
+        if r.identifiability_actions_open > 0
+            r.warnings{end+1} = sprintf( ...
+                ['可辨识性存在 %d 个待处置动作；盲建模 freeze/stop 前必须用 ' ...
+                 'bma_blind_check action:"identifiability" 折叠/报告/接受限制。'], ...
+                r.identifiability_actions_open);
+        end
+    catch err
+        r.warnings{end+1} = sprintf('可辨识性动作清单写入失败：%s', err.message);
+    end
+end
 end
 
 % ======================================================================
 % 局部函数
 % ======================================================================
+function doc = buildIdentifiabilityActions(r, m)
+doc = struct();
+doc.schema = 'bma.identifiabilityActions.v1';
+doc.model = '';
+try
+    doc.model = char(m.name);
+catch
+end
+doc.method = '';
+if isfield(r, 'structural') && isfield(r.structural, 'method')
+    doc.method = r.structural.method;
+end
+doc.rank = double(r.rank);
+doc.n_params = numel(r.param_ids);
+doc.deficient = doc.rank < doc.n_params;
+doc.generated_at = bma.util.nowIso();
+actions = {};
+pairSeen = {};
+now = bma.util.nowIso();
+if isfield(r, 'structural') && isfield(r.structural, 'collinear_pairs')
+    pairs = r.structural.collinear_pairs;
+    for k = 1:numel(pairs)
+        p = pairs(k);
+        a = emptyAction();
+        a.id = sprintf('IA%d', numel(actions) + 1);
+        a.kind = 'collinear_pair';
+        a.params = {char(p.param), char(p.other)};
+        a.metric = double(p.r);
+        a.reason = sprintf('灵敏度列相关 r=%+.6g，个体参数不可分', double(p.r));
+        a.created_at = now;
+        actions{end+1} = a; %#ok<AGROW>
+        pairSeen{end+1} = pairKey(char(p.param), char(p.other)); %#ok<AGROW>
+    end
+end
+% Practical Fisher/correlation collinearity: often the only signal in
+% steady-state-only experiments (structural rank can look full while the
+% parameters are practically inseparable). BL-4 must act on it too.
+if isfield(r, 'correlations') && isstruct(r.correlations) && ...
+        isfield(r.correlations, 'matrix') && isfield(r.correlations, 'param_ids')
+    R = r.correlations.matrix;
+    ids = r.correlations.param_ids;
+    for i = 1:numel(ids) - 1
+        for j = i + 1:numel(ids)
+            if ~isfinite(R(i, j)) || abs(R(i, j)) < 0.99
+                continue
+            end
+            key = pairKey(char(ids{i}), char(ids{j}));
+            if any(strcmp(pairSeen, key))
+                continue
+            end
+            a = emptyAction();
+            a.id = sprintf('IA%d', numel(actions) + 1);
+            a.kind = 'practical_collinearity';
+            a.params = {char(ids{i}), char(ids{j})};
+            a.metric = double(R(i, j));
+            a.reason = sprintf('实用相关 r=%+.6g，需折叠或只报告组合量', double(R(i, j)));
+            a.created_at = now;
+            actions{end+1} = a; %#ok<AGROW>
+            pairSeen{end+1} = key; %#ok<AGROW>
+        end
+    end
+end
+if isfield(r, 'structural') && isfield(r.structural, 'combinations')
+    combos = r.structural.combinations;
+    for k = 1:numel(combos)
+        a = emptyAction();
+        a.id = sprintf('IA%d', numel(actions) + 1);
+        a.kind = 'null_space';
+        a.params = {};
+        a.metric = NaN;
+        a.description = char(combos{k});
+        a.reason = '零空间方向：只能报告该参数组合，不能给个体参数 CI';
+        a.created_at = now;
+        actions{end+1} = a; %#ok<AGROW>
+    end
+end
+if isfield(r, 'structural') && isfield(r.structural, 'deficient') && ...
+        r.structural.deficient && isempty(actions)
+    a = emptyAction();
+    a.id = 'IA1';
+    a.kind = 'structural_deficiency';
+    a.reason = sprintf('数值秩 %d < 参数个数 %d，但未解析出具体组合方向', ...
+        r.rank, numel(r.param_ids));
+    a.created_at = now;
+    actions{end+1} = a;
+end
+doc.actions = actions;
+if isempty(actions)
+    doc.status = 'clear';
+else
+    doc.status = 'open';
+end
+doc.n_actions = numel(actions);
+end
+
+function a = emptyAction()
+a = struct('id', '', 'kind', '', 'params', {{}}, 'metric', NaN, ...
+    'description', '', 'reason', '', 'status', 'open', ...
+    'resolution', '', 'resolved_at', '', 'created_at', '');
+end
+
+function k = pairKey(a, b)
+ab = sort({char(a), char(b)});
+k = lower([ab{1} '|' ab{2}]);
+end
+
+function n = countOpenActions(doc)
+n = 0;
+if ~isstruct(doc) || ~isfield(doc, 'actions')
+    return
+end
+actions = doc.actions;
+if isstruct(actions) && ~iscell(actions)
+    actions = num2cell(actions);
+end
+for k = 1:numel(actions)
+    if isstruct(actions{k}) && strcmpi(char(getStrLocal(actions{k}, 'status', 'open')), 'open')
+        n = n + 1;
+    end
+end
+end
+
+function v = getStrLocal(s, f, d)
+if isstruct(s) && isfield(s, f) && ~isempty(s.(f))
+    v = char(string(s.(f)));
+else
+    v = d;
+end
+end
 function tf = isFitResult(x)
 tf = isstruct(x) && (isfield(x, 'p_all') || isfield(x, 'pnames') ...
     || isfield(x, 'fit_id') || isfield(x, 'metrics'));

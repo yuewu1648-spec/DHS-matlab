@@ -35,13 +35,26 @@ whenToUse: 用户给出一篇主要原文献和全部参考文献，要求建模
 └─ model_comparison.json
 ```
 
+## 2.5 强制清单（BL-1…BL-6，freeze/stop 会卡）
+
+完整字段、JSON 示例与 freeze 顺序见本 skill 目录的 `references/bl-gates.md`；在做 BL-1…BL-6 之前先读它。要点：
+
+- **BL-1 摘要含糊表述**：strict 触发词逐条登记到 `goal.ambiguities`（逐字 quote + ≥2 候选解释 + 判别实验 + 选择理由）；`missing_strict`/高影响 `open` 阻塞 freeze/stop。
+- **BL-2 代数耦合物种**：strict 池物种登记 definition/unit/basis/`identifiability_scope`；spec 的 algebraic 池物种同时写 `metadata.coupled_species`；`missing_strict` 阻塞。
+- **BL-3 等价类**：≥`min_equivalence_modules` 个速率模块，每个 ≥2 个观测等价写法；`max_rel_error≤1e-8`，`ΔAICc≥8` 选参数最少的写法。
+- **BL-4 可辨识性动作**：`identifiability_actions.json` 的 open 必须关闭（folded / reported_combination / accepted_limitation / not_applicable）。
+- **BL-5 抽取鲁棒化**：摘要与 PDF 自动回退；仍失败用 `abstract_path` 或标 `limited`，不伪造。
+- **BL-6 impossible 模板**：`reason≥80` + `why_general≥60` + `data_needed≥20` + `evidence≥20`；缺 `data_needed` 在 round 阶段即 `BMA_ISSUE_INVALID`。
+
+**freeze 门顺序**：BL-1 → BL-2 → BL-3 → BL-4 → 每个 spec `bma_model_validate`（含 `metadata.coupled_species`）→ 记录冻结版本；任何一项失败都会列出原因。
+
 ## 3. 操作序列
 
 ### B0 识别材料（不要先偷看）
 
 - 找主文献：用户明确给出的那一篇（路径/标题）。
 - 找参考文献：一个目录（推荐）、一份 JSON 清单，或主文献的 References 列表。
-- 分不清哪篇是主文献、或多篇候选时，用 `ask_user` 问一次；**不要**先 `bma_literature_ingest` 或 `read` 主文献来判断。
+- 分不清哪篇是主文献、或多篇候选时，用 `ask_user_question` 问一次；**不要**先 `bma_literature_ingest` 或 `read` 主文献来判断。
 - 用 `todo_write` 建 B0–B8 列表（与普通 G0–G9 不混用）。
 
 ### B1 封印 + 摘要
@@ -58,6 +71,8 @@ bma_blind_start({
 - 摘要提取失败、或章节识别不可靠时：把**只含摘要**的 UTF-8 文本写成文件，用 `abstract_path` 传入。绝不“从正文里截一段当摘要”。
 - 从主文献 References 列表起清单可用 `from_primary=true`：工具只返回题录字符串，不暴露正文；题录仍需逐篇找全文并读。
 - 返回的 `run_dir` 固定不变；后续所有工具都传它。**不要中途换 run**（换 run 会丢掉协议；且同一工作区的封印登记仍会阻止读主文献）。
+- 其它 start 选项：`max_references`（默认 300）、`abstract_fallback`（默认 true）、`network_timeout`（默认 25 s）、`min_equivalence_modules`（默认 1）、`doi`（覆盖 DOI 识别）；`force=true` 会覆盖已有协议，正常建模不要用。
+- 中途发现新参考文献：用 `bma_blind_check action:"references"` + `references_dir`/`references_json`/`from_primary` 追加，不要新建 run、不要手工改 `protocol.json`。
 - 启动后 `matlab_status` 无需重复调用，除非后端异常。
 
 ### B2 问题/目标
@@ -70,12 +85,13 @@ bma_blind_check({
     "question": "≥40 字：主文献摘要要研究/回答的问题（不是你的模型问题）",
     "objective": "≥20 字：本次建模要交付什么（结构、参数、可证伪预测）",
     "success_criteria": ["≥2 条可判定判据", "例如：能复现某方向/量级，或能区分两个机制"],
-    "out_of_scope": ["明确不做什么（如主文献图复现、未给数据的定量拟合）"]
+    "out_of_scope": ["明确不做什么（如主文献图复现、未给数据的定量拟合）"],
+    "ambiguities": ["BL-1 要求：摘要扫描到的每个含糊项一条，见 §2.5 与 references/bl-gates.md；缺了 stop 会被阻塞"]
   }
 })
 ```
 
-问题必须来自摘要原文，不能自己发明一个更好做的问题。成功判据要能判定“通过/不通过”，不能写“模型合理”。
+问题必须来自摘要原文，不能自己发明一个更好做的问题。成功判据要能判定“通过/不通过”，不能写“模型合理”。goal 返回的 `ambiguities.missing` 与 `coupled_species.missing` 必须清零后再往下走。
 
 ### B3 逐篇参考文献（核心）
 
@@ -118,6 +134,7 @@ bma_blind_check({
 
 - 先写**≥2 个候选机制**（若证据只支持一个，也要写清为什么排除另一个：缺乏证据/与热力学矛盾/与时间尺度不符），各给可证伪预测（什么实验/观测会让它失败）。
 - 按 `bio-modeling-workflow` 写 `bma.modelSpec.v1`：变量/参数/输出有单位；参数带 `evidence`（quote 必须来自参考文献，**不得伪造主文献正文引用**）或显式 `assumed`；速率定律只用白名单。
+- spec 写完后可用 `bma_evidence_check(spec_path, run_dir)` 复核 measured/estimated quote；它也会搜索 `blind/refs/<id>/text.txt`。
 - 摘要没给的机制/参数，明确标注“文献未给/assumed/fitted”；模型是对摘要问题的**盲预测**，不是对主文献结果的拟合。
 - 结构分析、仿真、拟合按普通流程做；自写 Newton/FEM/延拓先过 A2/A3（见 `bio-modeling-workflow` 6.5）。
 
@@ -146,7 +163,7 @@ bma_blind_check({
 }
 ```
 
-每轮至少要覆盖的审计维度（按模型实际能力取舍，但 `skipped` 必须写 reason）：
+每轮至少包含 `alignment`、`evidence`、`integrity` 三项检查（工具只强制 ≥3 个 check，不要只挑最容易的三项）；下面 7 个维度按模型能力取舍，`skipped` 必须写 reason：
 
 1. **对齐**：模型状态/输出是否真的回答 B2 的问题与成功判据（不是回答别的问题）。
 2. **覆盖**：`coverage` 是否完整；`limited` 是否登记；有没有把题录当全文。
@@ -172,10 +189,12 @@ bma_blind_check({"run_dir": "<run_dir>", "action": "freeze",
   "models_json": "[{\"name\":\"m1\",\"spec_path\":\"<run>/models/m1/spec.json\",\"role\":\"primary\"}]"})
 ```
 
-- 冻结会对每个 spec 跑 `bma_model_validate`，必须 `valid=true`；hash 记录在协议里。
-- 然后 `action:"stop"`。工具会计算：目标已记录、参考文献 read/limited 全覆盖、轮次 ≥ min_rounds、无 open 问题、impossible/over_budget 论证齐全、模型已冻结。任何一项不满足都会 `BMA_STOP_BLOCKED` 并列出原因。
+- 冻结会对每个 spec 跑 `bma_model_validate`（含 `metadata.coupled_species`），必须 `valid=true`；hash 记录在协议里。
+- 0.16.0 起 freeze 还会卡：BL-1 无 missing/open-high、BL-2 无 missing、BL-3 等价类 ≥ min、BL-4 `identifiability_actions.json` 存在且 open=0。缺一项会直接报错，不会先冻结再补。
+- 然后 `action:"stop"`。工具会计算：目标已记录、参考文献 read/limited 全覆盖、轮次 ≥ min_rounds、无 open 问题、BL-1..BL-4 门、impossible/over_budget 论证齐全（含 `data_needed`）、模型已冻结。任何一项不满足都会 `BMA_STOP_BLOCKED` 并列出原因。
 - `verdict:"passed"` 表示没有剩余不可解问题；`verdict:"stopped_with_limits"` 表示有 impossible/over_budget 项，必须写 ≥60 字 `note`。
-- stop 写入 `blind/blind_summary.md`，这是报告必须嵌入的小节。
+- stop 写入 `blind/blind_summary.md`，这是报告必须嵌入的小节（含含糊表述、耦合物种、等价类、可辨识性动作与问题台账）。
+- `impossible` 必须写 `data_needed`（需要什么数据/实验才能解）；缺了在 round 阶段就报 `BMA_ISSUE_INVALID`。
 
 **什么算 impossible（一般性）**：数据在原理上不可辨识（组合量也定不下来）、文献互相矛盾且无法用现有证据裁决、模型类缺少描述该现象的必要物理（如需要三维场但只能 1D）、参考文献全文确实不可得且无替代证据。**不算**：没时间、没预算、懒得再跑、工具超时（这些要么记为 over_budget 并给 2× 预算，要么继续）。
 
@@ -220,41 +239,10 @@ bma_blind_reveal({"run_dir": "<run_dir>", "action": "reveal",
 - 最终答复用中文：**结论 → 盲建模协议摘要（覆盖/轮次/停止判定）→ 模型与证据 → 自检发现与修补 → （可选）解封对照 → 局限与下一步**。
 - 用户没要求解封时，不要擅自解封；如果用户要求“看看原文模型”，先确认是否已 stop/冻结，再 reveal。
 
-## 4. 常见失败模式（自检时优先查）
+## 4. 常见失败模式
 
-| 失败 | 表现 | 正确做法 |
-|---|---|---|
-| 偷看主文献 | 用 read/ingest 打开主文献；引用主文献正文 | 只用摘要；ingest 会被拒；引用必须来自参考文献 |
-| 摘要式敷衍 | 每篇参考文献只写一句“相关” | 每篇至少一条可核验 quote + 与主问题的关系 |
-| 题录当全文 | `from_primary` 后直接说“读完了” | 找全文；没有就 limited + 证据缺口 |
-| 把无建模价值当免死金牌 | 大量 `no_modeling_content` | 超过 30%/2 篇会阻止 stop；补读或记为缺口 |
-| 伪修复 | `fix_kind:"model"` 但 spec hash 未变 | 真正改模型并提交新快照，或改 fix_kind |
-| 假停止 | 还有 open 问题就 stop | 先修/降级并写理由；工具会拒绝 |
-| 滥用 impossible | 因为跑得慢就写 impossible | 慢/贵记 over_budget（≥2× 预算）；impossible 只给原理性障碍 |
-| 摘要误抽 | 摘要夹带引言/正文 | 用 `abstract_path` 提供只含摘要的文本 |
-| 解封后改写历史 | 把原文机制说成建模时就用了 | 对照表 `evidence_use` 如实写盲建模用了什么；解封后修正要标注 |
+见本 skill 目录的 `references/bl-failure-modes.md`；自检时优先查“伪修复 / 假停止 / 题录当全文 / 解封后改写历史”。
 
-## 5. 最小命令序列（伪代码）
+## 5. 最小命令序列
 
-```text
-todo_write(B0..B8)
-bma_blind_start(primary_path, references_dir, min_rounds=3)
-read(blind/primary_abstract.md)
-bma_blind_check(action="goal", goal_json={...})
-for each R in status.references:
-    bma_literature_ingest(ref.path) / read(blind/refs/R/text.txt)
-    bma_blind_note(R.id, note_json={claims:[{quote,...}], relevance:{...}})
-write spec.json
-bma_model_validate(spec_path) -> valid
-bma_model_analyze/simulate/fit/...  # 按需
-for round in 1..min_rounds:
-    bma_blind_check(action="round", round_json={summary, checks, issues, model_specs})
-    if open issues: 修补 -> 重新 validate/analyze -> 下一轮
-bma_blind_check(action="freeze", models_json=[{name,spec_path,role:"primary"}])
-bma_blind_check(action="stop", verdict="passed|stopped_with_limits", note=...)
-# 可选（用户要求）：
-bma_blind_reveal(action="reveal")
-read(主文献 text.txt / figures)
-bma_blind_reveal(action="compare", comparison_json={8 dims, verdict, summary})
-bma_report_build(..., extra_sections_json=["blind/blind_summary.md","blind/model_comparison.md"])
-```
+见本 skill 目录的 `references/bl-sequence.md`（B0–B8 的调用顺序与中途补文献的方式）。

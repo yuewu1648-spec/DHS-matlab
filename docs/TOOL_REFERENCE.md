@@ -1,6 +1,6 @@
 # 工具参考（bma_* ↔ MATLAB RPC）
 
-DSH agent 通过 24 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂结构用 JSON 字符串（`*_json`）传递；`work_dir` 默认会话工作目录。所有工具都声明了自带超时（30s–40min）。
+DSH agent 通过 25 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂结构用 JSON 字符串（`*_json`）传递；`work_dir` 默认会话工作目录。所有工具都声明了自带超时（30s–40min）。
 
 ## 文件式 JSON-RPC 协议（bridge ↔ MATLAB）
 
@@ -8,7 +8,7 @@ DSH agent 通过 24 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 - 请求：`{schema:"bma.rpc.v1", id, token, method, params, work_dir, run_dir?, timeout_s}`
 - 响应：`{schema,id,ok:true,elapsed_ms,result}` 或 `{ok:false,error:{code,message,details,stack}}`
 - 无网络端口；MATLAB 服务由 bridge 自动启动（`matlab -batch "…bma.server.start(...)"`），单线程串行处理。
-- 错误码：`BMA_SPEC_INVALID`、`BMA_UNIT_UNKNOWN`、`BMA_RATE_INVALID`、`BMA_UNKNOWN_ID`、`BMA_NOT_IMPLEMENTED`、`BMA_TIMEOUT`、`BMA_SERVER_ABSENT`、`BMA_SERVER_EXITED`、`BMA_AUTH`、`BMA_INTERNAL`；盲建模另加 `BMA_SEALED`、`BMA_NOT_STARTED`、`BMA_ALREADY_STARTED`、`BMA_ABSTRACT_NOT_FOUND`、`BMA_REFERENCE_UNKNOWN`、`BMA_NOTE_INVALID`、`BMA_QUOTE_NOT_FOUND`、`BMA_STOP_BLOCKED`、`BMA_MODEL_UNCHANGED`、`BMA_MODEL_INVALID`、`BMA_NOT_FROZEN`、`BMA_NOT_REVEALED`、`BMA_COMPARE_INVALID`。
+- 错误码：`BMA_SPEC_INVALID`、`BMA_UNIT_UNKNOWN`、`BMA_RATE_INVALID`、`BMA_UNKNOWN_ID`、`BMA_NOT_IMPLEMENTED`、`BMA_TIMEOUT`、`BMA_SERVER_ABSENT`、`BMA_SERVER_EXITED`、`BMA_AUTH`、`BMA_INTERNAL`、`BMA_WORKSPACE_ESCAPE`；盲建模另加 `BMA_SEALED`、`BMA_NOT_STARTED`、`BMA_ALREADY_STARTED`、`BMA_ABSTRACT_NOT_FOUND`、`BMA_REFERENCE_UNKNOWN`、`BMA_NOTE_INVALID`、`BMA_QUOTE_NOT_FOUND`、`BMA_STOP_BLOCKED`、`BMA_MODEL_UNCHANGED`、`BMA_MODEL_INVALID`、`BMA_NOT_FROZEN`、`BMA_NOT_REVEALED`、`BMA_COMPARE_INVALID`；BL-1..BL-4 门另加 `BMA_AMBIGUITY_MISSING/OPEN`、`BMA_COUPLED_MISSING`、`BMA_EQUIVALENCE_MISSING`、`BMA_IDENTIFIABILITY_MISSING/OPEN`、`BMA_ISSUE_INVALID`。
 
 ## 工具一览
 
@@ -20,10 +20,10 @@ DSH agent 通过 24 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 | 4 | `bma_literature_ingest` | `literature.ingest` | 解析 PDF/DOCX/TXT/MD/HTML → 章节/数值事实/表格 | `path, run_dir?` | 章节目录、数值候选（值+单位+quote）、产物路径 |
 | 5 | `bma_model_validate` | `spec.validate` | 模型规格质量门 | `spec_path` 或 `spec_json`, `run_dir?` | valid、errors(code/path/message/hint)、normalized spec 路径 |
 | 6 | `bma_model_analyze` | `model.analyze` | 守恒律/稳态/稳定性/量纲 | `spec_path, options_json?, run_dir?`（options: substitute_guards/symbolic=auto\|on\|off/symbolic_max_states/symbolic_max_score/numeric_budget_seconds/multistart） | conservation_laws、steady_states（稳定性/特征值）、symbolic_skipped/reason、analysis_mode、guard_substitution、analysis_path |
-| 7 | `bma_model_simulate` | `model.simulate` | ODE/MOL 仿真；2D 原生 spec 自动路由 PDE Toolbox | `spec_path, options_json?, run_dir?`（options: time_end/n/solver/outputs/include_series） | states+outputs 时间序列 CSV、outputs_final、图 `timeseries_<sim_id>.png`、warnings |
+| 7 | `bma_model_simulate` | `model.simulate` | ODE/MOL 仿真；2D 原生 spec 自动路由 PDE Toolbox | `spec_path, options_json?, run_dir?`（options: time_end/n/solver/mass_matrix/plots/phase_x,y,z/initial_overrides/param_overrides/rtol/atol） | states+outputs 时间序列 CSV、outputs_final、图 `timeseries_<sim_id>.png`、warnings |
 | 8 | `bma_pde_simulate` | `pde.simulate` | 原生 2D/3D PDE Toolbox（不转 ODE） | `spec_path, options_json?, run_dir?`（options: steady/n/time_end/max_dof/max_seconds/mesh/probes；硬预算用 scripts/pde_watchdog.ps1） | mesh nodes/elements、probes、field_stats、PDE CSV/PNG、`budget`/`diagnostics`、预算/警告 |
 | 9 | `bma_model_simulate_cases` | `model.simulate_cases` | 情景/参数扫描对比 | `spec_path, cases_json, run_dir?` | 每 case 摘要 + `comparison_figure`（cases_<id>.png）|
-| 10 | `bma_model_fit` | `fit.estimate` | 参数估计（多起点有界最小二乘） | `spec_path, data_csv, output_map_json, options_json?, run_dir?` | 参数值±CI、R²/RMSE/AICc/BIC、预测/残差 CSV、fit 路径 |
+| 10 | `bma_model_fit` | `fit.estimate` | 参数估计（多起点有界最小二乘） | `spec_path, data_csv, output_map_json, options_json?, run_dir?`（options: params_to_fit/multistart/max_iter/weights/param_bounds/time_unit） | 参数值±CI、R²/RMSE/AICc/BIC、预测/残差 CSV、fit 路径、`data`（时间单位换算 provenance） |
 | 11 | `bma_model_identifiability` | `fit.identifiability` | 结构/实用可辨识性、相关矩阵、剖面似然 | `spec_path, data_csv?, output_map_json?, options_json?` | 秩/相关/条件数/不可辨识组合 |
 | 12 | `bma_model_sensitivity` | `fit.sensitivity` | 局部弹性 + Sobol 一阶/总效应 | `spec_path, params_json?, outputs_json?, method?, options_json?`（method 默认 local；options: sobol_n/force/budget_seconds/max_seconds/seed） | 排序表、图、budget/skipped/partial/cancelled |
 | 13 | `bma_model_selection` | `validate.model_selection` | 竞争模型 AICc 比较 | `candidates_json, data_csv, output_map_json` | 比较表、AICc 权重、最佳模型 |
@@ -34,10 +34,11 @@ DSH agent 通过 24 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 | 18 | `bma_artifact_import` | `run.import_artifact` | 把 run_dir 外产物导入 `artifacts/` 并登记 SHA-256 | `source_path, run_dir?, name?, kind?, recursive?` | imported、artifacts、artifacts.json、warnings |
 | 19 | `bma_gate_waive` | `run.waive_gate` | 显式记录质量门豁免 | `gate, reason, substitute?, evidence?, run_dir?` | gates.json、count、duplicate |
 | 20 | `bma_advanced_solve` | `advanced.solve` | 系统辨识/符号解/SDE/SSA | `method, problem_json/equations...` | 方法结果、路径、warnings |
-| 21 | `bma_blind_start` | `blind.start` | 封印主文献：只抽摘要 + 建全部参考文献清单 | `primary_path, abstract_path?, references_dir?, references_json?, from_primary?, min_rounds?, budget_seconds?, max_references?, force?, run_dir?` | 摘要全文、清单/coverage、协议/摘要路径；正文不落盘 |
+| 21 | `bma_blind_start` | `blind.start` | 封印主文献：只抽摘要 + 建全部参考文献清单；BL-5 摘要/PDF 回退 | `primary_path, abstract_path?, references_dir?, references_json?, from_primary?, min_rounds?, budget_seconds?, max_references?, min_equivalence_modules?, doi?, abstract_fallback?, network_timeout?, force?, run_dir?` | 摘要全文+source/DOI、BL-1/2 扫描预览、清单/coverage、协议/摘要路径；正文不落盘 |
 | 22 | `bma_blind_note` | `blind.note` | 逐篇参考文献笔记 + 逐字 quote 核验 | `run_dir, reference_id, note_json` | verification（quotes found/checked、text path）、coverage、remaining_ids |
-| 23 | `bma_blind_check` | `blind.check` | 盲建模台账：goal/references/round/freeze/stop | `run_dir, action, goal_json?/round_json?/models_json?/references_dir?/references_json?/from_primary?/verdict?/note?` | coverage、rounds、issues、can_stop+reasons、freeze/stop 结果、summary_path |
+| 23 | `bma_blind_check` | `blind.check` | 盲建模台账：goal（含 ambiguities）/ coupled_species / equivalence / identifiability / references / round / freeze / stop | `run_dir, action, goal_json?/coupled_species_json?/equivalence_json?/actions_json?/round_json?/models_json?/references_dir?/references_json?/from_primary?/verdict?/note?` | BL-1..BL-4 门状态、coverage、rounds、issues、can_stop+reasons、freeze/stop 结果、summary_path |
 | 24 | `bma_blind_reveal` | `blind.reveal` | stop 后解封主文献 + 8 维模型对照 | `run_dir, action`（reveal / compare）, `comparison_json?, reason?` | 全文 doc/路径（reveal）；model_comparison.md/json（compare） |
+| 25 | `bma_evidence_check` | `evidence.check` | 核验 evidence quote 是否在 run 的 `text.txt` 中逐字出现 | `spec_path, run_dir` | checked/verified/missing/skipped/invalid、逐条 status/doc_id/text_path/suggestion |
 
 ## 其他 RPC 方法（内部/开发）
 
@@ -54,7 +55,7 @@ DSH agent 通过 24 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 
 ## bma.modelSpec.v1 速查
 
-- 顶层：`schema_version, name, title, kind:"ode"|"pde", time{unit,start,end,n}, variables[], parameters[], reactions[], outputs[], assumptions[], metadata`
+- 顶层：`schema_version, name, title, kind:"ode"|"pde"|"dde"|"bvp"|"dae", time{unit,start,end,n}, variables[], parameters[], reactions[], outputs[], assumptions[], datasets[], metadata`
 - 变量：`{id, name, unit, initial:{value|param|expression}}`；参数：`{id, name, unit, value:{value}, estimate, bounds?, evidence?}`
 - 反应：`{id, stoichiometry:{species:系数}, rate:{kind, parameters, species, mode?, expression?}}`
 - 速率 kind：`mass_action` / `michaelis_menten`（含 inhibitor）/ `hill`（activation|repression）/ `constant` / `expression` / `matlab`（自定义函数：`{function, file?, arguments, unit}`；unit 为声明值）
@@ -63,7 +64,7 @@ DSH agent 通过 24 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 - 原生 PDE（0.8.0，`bma_pde_simulate`）：`pde:{dim:2|3, solver:"toolbox", domain:{geometry:rectangle|circle|polygon|box|stl, size|radius|points|file, mesh:{hmax,hgrad}}, diffusion, bc:[{edge|face,type,value|flux}], probes:[{id,species,x,y,z?}]}`；预算 `options_json.max_dof/max_seconds`
 - 证据：`evidence:[{type: measured|estimated|assumed|fitted, quote, section_id?, source?, note?}]`
 
-完整契约见 `docs/DESIGN.md` §3。
+完整契约见 `docs/DESIGN.md` §3；ODE 写法与常见错误见 `bridge/skills/bio-modeling-workflow/references/model-spec.md`，DDE/BVP/DAE/PDE 见同目录的 `model-spec-kinds.md`。
 
 
 ## 0.3.0 补充约定（issue 升级）
@@ -212,3 +213,27 @@ DSH agent 通过 24 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
   - `compare`：8 维（question/model_class/state_variables/mechanisms/parameters/assumptions/behavior/evidence_use）齐全，每维 `agent/paper/agreement/evidence/gap/follow_up`，顶层 `verdict/summary≥100/limitations?`；写 `blind/model_comparison.json|md`。
 - 内部：`bma.util.sha256File`（JVM SHA-256；artifact import 复用）；`bma.io.ingest` 在读取前调用 `bma.blind.enforceSeal`。
 - 诚实性边界：通用 `read`/`pwsh` 无法被工具层监控；协议要求 agent 声明未读取全文，报告局限中写明。
+
+## 0.16.0 BLIND-LIT 回归硬化（BL-1…BL-6）
+
+- **BL-1 `bma_blind_check action:"goal"` 增加 `ambiguities`**：扫描摘要的 function_of/delay/threshold/compartment/feedback；每条 = 逐字 quote + ≥2 候选解释（含判别实验）+ chosen/choice_reason + impact/status；`missing` 或高影响 `open` 阻塞 freeze/stop（`BMA_AMBIGUITY_MISSING/OPEN`）。
+- **BL-2 耦合物种**：`action:"coupled_species"` 登记 AMP/PCr/Pi/ΔG_ATP/ΦΔG/Cr 的 definition/unit/basis/`combination_only`；`bma.spec.validate` 对 `variables[].kind="algebraic"` 的池物种未登记报 `BMA_COUPLED_MISSING`（新可选第三参数 `blind_coupled_species`）；blind freeze 把协议清单传给校验器。
+- **BL-3 等价类**：`action:"equivalence"` 提交 `{module, variants[≥2], equivalence{max_rel_error≤1e-8,n_states,range}, selected, delta_aicc, choice_reason}`；ΔAICc≥8 必须选参数最少的写法；freeze 前至少 `min_equivalence_modules`（默认 1）个模块。
+- **BL-4 可辨识性→动作**：`bma_model_identifiability` 在 `run_dir` 下自动写 `artifacts/identifiability_actions.json`（collinear pairs / null-space / status=open）；`action:"identifiability"` 用 `actions_json` 更新为 folded/reported_combination/accepted_limitation/not_applicable；`open>0` 或文件缺失阻塞 freeze/stop。
+- **BL-5 抽取回退**：`bma_blind_start` 摘要链 `abstract_path → 本地 → DOI 元数据（Europe PMC → Crossref，重试一次）`；`readSourceText` 在 PDF 文本抽取失败/过短时自动 PyMuPDF 回退（`info.reader=pymupdf_text`）。真实 Mader 2003 双栏 PDF 实测：本地抽取失败，DOI 回退得到 1686 字符摘要（`abstract_source=doi_europepmc`）。
+- **BL-6 impossible 模板**：新协议（`rules_version=0.16.0`）的 `impossible` 必填 `data_needed`（≥20 字）；`blind_summary.md` 问题台账写入“所需数据”。旧 0.15.x 协议缺省 `rules_version=0.15.0`，不追溯。
+- 兼容性：`bma.modelSpec.v1` 不变；新增可选 `metadata.coupled_species`；旧工具名/必填参数/返回 `summary` 不变；`bma_blind_check` 仅新增 action 与可选参数。
+
+## 0.17.0 BLIND-LIT 词表泛化
+
+- `bma_blind_start` 新增 `vocabulary_json`：`{ambiguity_terms:[{id,label,phrases|pattern,impact,strict}], coupled_species:[{id,label,phrases|pattern,unit,impact,strict}], disable:[ids]}`。解析后的词表存入 `blind/protocol.json.vocabulary`；默认词表不再只覆盖 Mader 措辞。
+- 默认触发词增加 `depends on`、`sigmoid\w*`、`saturat*`/`Michaelis`/`plateau`、`two-pool`、`hysteresis/history-dependent/memory`、`biphasic/non-monotonic/U-shaped`、`adaptation/adaptive`；默认耦合物种增加 NADH/NADPH/GSH/Ca/Mg（advisory）。
+- `strict` 分级：只有 strict 检测项未登记才阻塞；`missing_strict` 与 `missing_advisory` 分列显示。默认 strict：function_of/delay/feedback、核心磷酸池 AMP/PCr/Pi/ΔG_ATP/ΦΔG；其余默认 advisory，可由 `vocabulary_json` 改为 strict。
+- `bma.spec.validate` 去掉固定 `poolIds`：普通校验对浓度量纲 algebraic 物种只 warning `BMA_SPEC_WARN_COUPLED_UNREGISTERED`；blind freeze 传 `strict_coupled_pool=true` + `coupled_pool_ids` 才 error `BMA_COUPLED_MISSING`；通量型 algebraic（mM/s）不误判。
+- 兼容：MINOR；旧 0.16 协议无 `missing_strict` 时按 `missing` 处理，保持原阻塞行为；`bma.modelSpec.v1` 不变。
+
+## 0.18.0 证据核验
+
+- 新增 `bma_evidence_check`（RPC `evidence.check`）：读 `<run_dir>/literature/<doc>/text.txt` 与 `<run_dir>/blind/refs/<id>/text.txt`，对 `parameters[].evidence[]` 与顶层 `evidence[]` 中 `type=measured|estimated` 的 quote 做逐字核验（空白/引号/连字符归一化）。
+- 返回 `checked/verified/missing/skipped/invalid` 与逐条 `status`（`verified|not_found|too_short|invalid|skipped`）、`doc_id`、`text_path`、`suggestion`；`assumed`/`fitted` 跳过，不伪造核验结论。
+- 不新增错误码；spec 无效时仍由 `bma_model_validate` 报 `BMA_SPEC_INVALID`/`BMA_EVIDENCE_INVALID`。兼容：MINOR，新增工具，旧工具名/参数/返回不变。

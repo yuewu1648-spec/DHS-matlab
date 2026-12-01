@@ -158,6 +158,21 @@ if (-not (Test-Path $isolationScript)) {
     Add-Result 'workspace isolation' $ok $detail
 }
 
+# --- 7. skill/document consistency -----------------------------------------
+$skillScript = Join-Path $root 'scripts\check_skills.ps1'
+if (-not (Test-Path $skillScript)) {
+    Add-Result 'skill consistency' $false 'scripts\check_skills.ps1 missing'
+} else {
+    $skillOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $skillScript -ProjectRoot $root 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) {
+        $skillLine = ($skillOut -split "`n" | Where-Object { $_ -match '^== \d+ skill\(s\)' } | Select-Object -First 1)
+        Add-Result 'skill consistency' $true $skillLine.Trim()
+    } else {
+        $detail = (($skillOut -split "`n" | Where-Object { $_ -match '\[FAIL\]' } | Select-Object -First 5) -join ' | ')
+        Add-Result 'skill consistency' $false $detail
+    }
+}
+
 # --- summary ----------------------------------------------------------------
 $passed = @($checks | Where-Object Ok).Count
 Write-Output ''

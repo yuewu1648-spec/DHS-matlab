@@ -4,6 +4,141 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [0.18.3] - 2026-12-01
+
+### Changed（skill 去版本化收尾）
+- **`matlab-modeling-troubleshooting`**：把 `0.3.0/0.5.0/0.6.0/0.8.2/0.15.0` 五个版本节合并为 10 节（错误码速查、单位、仿真、拟合、文献、服务/超时、沙箱/工作区、自建 FEM/A2-A3、盲建模、交付自检）。
+  - 错误码表补齐：核心 spec/unit/rate/evidence/output、spec warnings、PDE/DDE/BVP/DAE、盲建模封门与 BL-1..BL-4 门、服务/工作区/启动错误。
+  - 保留 A2/A3 模板、`decsg` 挖洞、双栏 PDF、`analyze` 数值降级与 G6 waiver、陈旧 RPC 清理、control/worker 细节。
+- **`bio-model-report`**：把 `0.3.0/0.5.0/0.8.5` 合并到“章节与 extra_sections、图片去重与宽度、质量门与 warnings、验证强度、反模式”；保留 7 问题、复现矩阵、证据表、盲建模报告、交付结构。
+- **`model-fit-identifiability`**：Sobol 成本预算并入“敏感性”；超时/降级并入“超时与降级恢复”；新增“交叉验证与残差”小节；数据门、`time_unit`、`validate_fit` 说明对齐。
+
+### Compatibility
+- PATCH：无工具/spec schema 变化；三个 skill 仅重组与补齐，行为规范不变。
+
+## [0.18.2] - 2026-12-01
+
+### Changed（workflow skill 重组）
+- `bio-modeling-workflow` 移除 `0.3.0/0.4.0/0.5.0/0.8.0/0.6.0` 版本节（其中 0.8.0 曾排在 0.6.0 之前），按当前行为合并到步骤 1/2/6.5/8 与 references：
+  - 步骤 1：control + heavy worker、`BMA_TIMEOUT` 只重启 worker、`bma_cancel(hard=true)`、不手动 taskkill；
+  - 步骤 2：`sentence_count`/`sentence_id`、跨行下标、双栏 `section_confidence`；
+  - 步骤 6.5：自建 FEM/PDE 的 KB 自检（无源/反应体积/方向/归一化残差/网格收敛）；
+  - 步骤 8：原生 PDE 的 geometry/bc/probes 指针与 1D MOL 零通量限制；单位建议移入 `model-spec.md`。
+- `SKILL.md` 从 9.9k 字符降到 7.0k，结构与当前行为一致，无版本考古段落。
+
+### Fixed
+- `bma.fit.resolveModel` 用 `exist('bma.model.build','file')` 判断 package 函数，在 R2024a 返回 0，导致直接传 spec 给 `bma.fit.estimate` 误报 `coreMissing`；改用 `which('bma.model.build')`。`test_fit_time_unit` 改为直接传 spec 覆盖该路径。
+
+### Tests
+- `test_fit_time_unit.m` 仍 **PASS**（4.0 s，direct spec + `time_unit`）。
+
+### Compatibility
+- PATCH：无工具/spec schema 变化；workflow 仅重组与去重，行为不变。
+
+## [0.18.1] - 2026-12-01
+
+### Fixed
+- `bma_model_fit` 的 `time_unit` 选项现在真正生效：新增 `bma.fit.timeFactor`（ms/s/min/h/day/week/year 及常见别名），`bma.fit.normalizeData` 在拟合前把 CSV/struct 时间换算到 `spec.time.unit`；未给 `time_unit` 时按同一单位处理并在 provenance 里标 `assumed`。
+- 拟合结果 `fr.data` 新增 `source/time_unit_source/time_unit_target/time_factor/time_unit_assumed`；`bma_model_fit` 摘要显示换算（如 `min -> s (x60)`）。
+- 修复 `normalizeData` 的 `textscan` `TreatAsEmpty` 含空字符串导致 CSV 拟合报 `MATLAB:textscan:NonStringsInTreatAsEmpty` 的问题（移除 `''`）。
+
+### Tests
+- 新增 `matlab/tests/test_fit_time_unit.m`：`timeFactor` 常见换算与未知单位、`normalizeData` min→s、缺省假设、同单位、`spec.time.unit` 为空报错，以及端到端 fit 在 CSV 用 min 时恢复 `k≈0.1`。
+
+### Changed
+- workflow 8.5、`model-fit-identifiability`、`model-spec.md`、`definition-of-done.md`、`TOOL_REFERENCE.md` 同步；明确 `bma_model_validate_fit` 没有 `time_unit` 参数，交叉验证前先换算。
+
+### Compatibility
+- PATCH：`bma.modelSpec.v1` 不变；fitResult 只增 `data` 字段；不传 `time_unit` 的旧调用行为不变（仍按 spec 单位解释时间列）。
+
+## [0.18.0] - 2026-12-01
+
+### Added（证据核验工具）
+- 新增 `bma_evidence_check`（RPC `evidence.check`）与 `matlab/+bma/+evidence/check.m`：读取 `<run_dir>/literature/<doc>/text.txt` 与 `<run_dir>/blind/refs/<id>/text.txt`，对 `parameters[].evidence[]` 与顶层 `evidence[]` 中 `type=measured|estimated` 的 quote 做逐字核验（复用 BLIND-LIT 的空白/引号/连字符归一化）。
+- 返回 `checked/verified/missing/skipped/invalid` 与逐条 `status`（`verified|not_found|too_short|invalid|skipped`）、`doc_id`、`text_path`、`suggestion`；`assumed`/`fitted` 跳过，不伪造核验结论。
+- 新增 `matlab/tests/test_evidence_check.m`：found/not_found/assumed/skip/短 quote/空 run/无 evidence 七种路径；`bridge/test/plugin-smoke.mjs` 增加 evidence 端到端与 25/25 注册断言。
+
+### Changed
+- `bio-modeling-workflow` 步骤 2/6、`model-spec.md`、`definition-of-done.md`、`blind-literature-modeling` B4 接入 `bma_evidence_check`：`missing>0` 必须回 `text.txt` 逐字改正或改为 assumed/fitted。
+- 工具数 24→25：README、TOOL_REFERENCE、VERSIONING、plugin-smoke 同步；`check_skills.ps1` 自动覆盖新工具。
+
+### Compatibility
+- MINOR：新增工具与 RPC 方法；旧工具名/必填参数/返回不变；`bma.modelSpec.v1` 不变；无新错误码（spec 无效仍报 `BMA_SPEC_INVALID`/`BMA_EVIDENCE_INVALID`）。
+
+## [0.17.2] - 2026-12-01
+
+### Added（普通流程方法论补齐）
+- **`references/definition-of-done.md`**：完成定义（过程/结构/证据/数值验证/交付五组打勾项）、何时必须问人/何时不该问/怎么问、MATLAB 失败决策表（timeout/worker/validate/fit/复现/DDE-BVP-DAE/PDE/数据门/ACL）、反模式清单。
+- **`references/model-spec.md`**：`bma.modelSpec.v1` 写作顺序、顶层字段、最小 ODE、速率定律（含 `uncompetitive` 抑制与 `matlab` 速率字段）、代数变量/signed/隔室/耦合池、证据/数据集/metadata、常见错误码与提交前自检。
+- **`references/model-spec-kinds.md`**：DDE/BVP/DAE/PDE（1D MOL 与原生 2D/3D）的字段、限制与最小示例；6 个完整示例均通过本机 `bma.spec.validate`（valid=1, errors=0）。
+
+### Changed
+- `bio-modeling-workflow/SKILL.md`：内联 spec 骨架/速率/常见坑移到 references，正文改为“完成定义与求助”“模型规格写法”两个指针；步骤 5 指向 `model-spec.md`。
+- `scripts/check_skills.ps1`：新增 `references/xxx.md` 指针存在性检查；references 文件也纳入体积阈值检查（SKILL.md 与 reference 均 ≤ prompt-pruner 阈值）。
+- `docs/TOOL_REFERENCE.md` / `docs/MODELING_METHODOLOGY.md`：补 spec references 的交叉链接与 §6.1 完成定义说明。
+
+## [0.17.1] - 2026-12-01
+
+### Changed（skill 方法论 P0 一致性）
+- **证据核验**：普通流程的 `evidence.quote` 必须在 `literature/<doc>/text.txt` 逐字可检索；`bma_model_validate` 的 warnings 逐条处理（`NO_EVIDENCE`/`NO_BOUNDS`/`UNIT_CHECK_FAILED`/`COUPLED_UNREGISTERED`/`NO_ASSUMPTIONS`）。
+- **数据门**：拟合前核对 CSV 时间列与 `spec.time.unit`、观测列与 `outputs[].unit`，记录 measured/digitized/synthetic 来源到 `artifacts/data_manifest.json`；明确 `bma_model_fit` 不换算单位（`time_unit` 未实现）。
+- **验证强度**：报告必须标注 ① 校准/复现、② 留出预测、③ 独立验证，并新增反模式清单（同图拟合不能称验证）。
+- **过时/失效指令**：超时措辞统一为“只重启 heavy worker”；`ask_user` → `ask_user_question`；沙箱 ACL 不再依赖 preset 未挂载的 `diagnose-windows-sandbox-acl`；拟合范围改为状态向量模型（ODE/MOL/DDE/BVP/DAE）；`max_dof`/`mesh.hmax` 归回 `bma_pde_simulate`；workflow 补 `bma_model_simulate_cases`；blind skill 补 `action:"references"` 与 `max_references`/`abstract_fallback`/`network_timeout`/`doi`/`min_equivalence_modules` 选项。
+- **blind skill 拆分**：`SKILL.md` 从 ~16.5k 字符降到 ~11.1k（低于 12k prompt-pruner 阈值），BL-1..BL-6、失败模式、命令序列移到 `references/bl-*.md`；BL-3 的糖酵解例子标为“示例，非协议要求”。
+
+### Added
+- `scripts/check_skills.ps1`：frontmatter/工具引用/错误码/工具覆盖/体积检查，扫描 skills 与 `references/`；接入 `check_agent.ps1` 的 “skill consistency” 检查。
+
+### Docs
+- `docs/TOOL_REFERENCE.md`：kind 枚举补 `dde/bvp/dae`、错误码补 BL-1..BL-4 门、`bma_model_simulate` options 对齐。
+- `docs/VERSIONING.md`：自检说明改为 24 工具 + skill 一致性。
+- `docs/MODELING_METHODOLOGY.md`：G1/G4/G5 证据与 warning 规则、新增 G7.5 数据门、G9 验证强度。
+
+## [0.17.0] - 2026-11-24
+
+### Changed（BLIND-LIT 词表去 Mader 特化）
+- **BL-1/BL-2 词表可配置**：新增 `matlab/+bma/+blind/+internal/blindVocabulary.m`，默认词表与解析后的 override 都写入 `blind/protocol.json`；`bma_blind_start` 新增 `vocabulary_json`：
+  - `ambiguity_terms:[{id,label,phrases|pattern,impact,strict}]`
+  - `coupled_species:[{id,label,phrases|pattern,unit,impact,strict}]`
+  - `disable:[ids]`
+- **默认触发词去单篇措辞化**：在原有 `as a function of`/`time delay`/`threshold`/`compartment`/`feedback` 外，增加 `depends on/dependent on`、`sigmoid*`、`saturat*`/`Michaelis`/`plateau`、`two-pool`、`hysteresis/history-dependent/memory`、`biphasic/non-monotonic/U-shaped`、`adaptation/adaptive`。`sigmoid\>` 的漏匹配（`sigmoidal`）修正为 `sigmoid\w*`。
+- **strict / advisory 分级**：检测项新增 `strict`。只有 strict（默认高影响：function_of/delay/feedback，核心磷酸池 AMP/PCr/Pi/ΔG_ATP/ΦΔG）未登记才阻塞 freeze/stop；medium/low（threshold/saturation/compartment/hysteresis/biphasic、Cr/NADH/NADPH/GSH/Ca/Mg）进入 `missing_advisory`，在 status/summary 中显示但不阻塞。0.16 旧协议没有 `missing_strict` 时按 `missing` 兼容处理。
+- **耦合物种词表扩展**：新增 NADH/NAD+、NADPH/NADP+、GSH/GSSG、Ca2+、Mg2+（默认 advisory）；不再把 Mader 的 AMP/PCr/Pi 固定名单当成唯一判定。
+- **spec 校验去硬编码**：`bma.spec.validate` 不再使用固定 `poolIds={'AMP','PCr',...}` 直接报 error。普通校验对“浓度量纲（unit 不含 `/`）的 algebraic 变量被使用但未登记”只给 `BMA_SPEC_WARN_COUPLED_UNREGISTERED`；blind freeze 传 `strict_coupled_pool=true` + `coupled_pool_ids`（协议 detected strict ids）时才报 `BMA_COUPLED_MISSING`。通量类 algebraic（如 Jox，单位 mM/s）不被误判为池物种。
+- **`hashModels`**：strict 模式把协议词表的 strict 池 id 传给 spec 校验；非池 algebraic 通量不再被误要求登记。
+- 文档/skill 中 Mader 的乘积式、Hill、VmaxGly/KgADP 明确标为**示例**，不是协议要求；新增“generic vocabulary / non-Mader spec”回归。
+
+### Added
+- `matlab/tests/test_blind_generic_vocabulary.m`：默认词表识别 “depends on/sigmoidal/NADH/Ca2+”；自定义 `ultraslow` 与 `disable` 生效；algebraic NADH 普通 warning、strict error、登记后 valid。
+- `test_blind_spec_coupled.m` 调整为普通 warning / strict error 两条路径；`test_blind_protocol` 覆盖 strict/advisory 与默认词表。
+
+### Compatibility
+- MINOR：`bma.modelSpec.v1` 不变；新增 `blind/protocol.json.vocabulary`、`question.ambiguity_scan.missing_strict`、`coupled_species.missing_strict`（只增）；`bma.spec.validate` 第三参数只增；旧 0.15/0.16 协议按 `rules_version` 兼容（0.16 无 missing_strict 时等同 missing，保持原阻塞行为）。
+
+## [0.16.0] - 2026-11-23
+
+### Added（BLIND-LIT 回归硬化：BL-1…BL-6）
+- **BL-1 摘要含糊表述登记**：`bma_blind_check action:"goal"` 新增 `ambiguities`；工具扫描摘要中的 `function_of`（as a function of）/`delay`（time delay/lag）/`threshold`/`compartment`/`feedback` 五类触发词。每条需逐字 `abstract_quote`、≥2 个候选解释（每个含 `interpretation` 与 `discriminating_experiment`）、`chosen`/`choice_reason`、`impact`、`status`。`missing` 或高影响 `open` 阻塞 freeze/stop（`BMA_AMBIGUITY_MISSING/OPEN`）。
+- **BL-2 代数耦合物种清单**：`bma_blind_check action:"coupled_species"` 登记 AMP/PCr/Pi/ΔG_ATP/ΦΔG/Cr 的 `definition/unit/basis/identifiability_scope`；`bma_blind_start`/`goal` 扫描摘要与问题中的池物种并给出 `missing`。`bma.spec.validate` 新增可选第三参数与 `metadata.coupled_species` 校验：`variables[].kind="algebraic"` 的池物种未登记 → `BMA_COUPLED_MISSING`（error 而非 warning）；`identifiability_scope=identifiable` 必须给 `identifiable_basis`；blind freeze 把协议清单作为 `blind_coupled_species` 传入，任何实际使用的清单 id 未在 spec 声明即报错。
+- **BL-3 速率等价类 + 简约性**：`bma_blind_check action:"equivalence"` 提交 `{module, variants[≥2 {id,expression,parameters}], equivalence{max_rel_error≤1e-8,n_states,range}, selected, delta_aicc, choice_reason}`；`delta_aicc≥8` 必须选参数最少的写法；freeze 前至少 `min_equivalence_modules`（默认 1，`bma_blind_start` 可调）个模块，缺 `BMA_EQUIVALENCE_MISSING`。
+- **BL-4 可辨识性→动作**：`bma.fit.identifiability` 在 `run_dir` 下自动写 `artifacts/identifiability_actions.json`（rank/n_params/deficient、structural collinear pairs、practical Fisher 相关对 |r|≥0.99、null-space 方向、open actions）；`bma_blind_check action:"identifiability"` 读取/更新为 `folded|reported_combination|accepted_limitation|not_applicable`；`open>0` 或文件缺失阻塞 freeze/stop（`BMA_IDENTIFIABILITY_OPEN/MISSING`）。返回值新增 `identifiability_actions_path/open`（只增）。
+- **BL-5 抽取鲁棒化**：`bma_blind_start` 摘要回退链 `abstract_path → 本地 section/heading/inline → DOI 元数据（Europe PMC → Crossref，失败重试一次）`，新增可选 `doi`/`abstract_fallback`/`network_timeout`，返回 `abstract_source=doi_europepmc|doi_crossref` 与 DOI；本地抽取失败的错误信息带 DOI 与 `abstract_path` 提示。`bma.io.internal.readSourceText` 在 PDF `extractFileText` 抛错或文本 <50 字符时调用 PyMuPDF 文本回退（新增 `matlab/+bma/+io/+internal/pdfTextFallback.m` + `private/pdf_text_pymupdf.py`），成功时 `info.reader=pymupdf_text`。真实 Mader 2003 双栏 PDF 实测：本地抽取失败，DOI 回退得到 1686 字符（`doi_europepmc`）。
+- **BL-6 impossible 模板**：新协议 `rules_version="0.16.0"` 的 `impossible` issue 必填 `data_needed≥20`（一般不可解理由 + 所需数据 + 已尝试证据）；`blind_summary.md` 问题台账写入“所需数据”。旧 0.15.x 协议缺省 `rules_version="0.15.0"`，不追溯，保持可加载。
+- **summary 扩展**：`blind_summary.md` 新增“摘要含糊表述（BL-1）”“代数耦合物种（BL-2）”“速率等价类与简约性（BL-3）”“可辨识性 → 动作（BL-4）”四节；`bma_blind_check status` 摘要显示四类门的状态。
+
+### Changed
+- `bma_blind_start` 选项新增 `doi`/`abstract_fallback`/`network_timeout`/`min_equivalence_modules`；`bma_blind_check` 新增 action 与 `coupled_species_json`/`equivalence_json`/`actions_json`；`bma_model_validate` 描述与错误码补充 `metadata.coupled_species`；`bma_model_identifiability` 描述与摘要补充 BL-4 artifact。
+- persona / `blind-literature-modeling` / `bio-modeling-workflow` / `bio-model-report` / troubleshooting 技能同步 0.16 门。
+
+### Tests
+- `matlab/tests/test_blind_protocol.m` 扩展：BL-1 摘要触发词与 missing/stop 阻塞、BL-2 耦合物种 missing→登记、BL-3 等价类缺失 freeze 拒绝、BL-4 open action freeze 拒绝与处置、BL-6 缺 `data_needed` 拒绝、PyMuPDF 文本回退、DOI 摘要回退（网络不可用时跳过并 warning）。
+- 新增 `matlab/tests/test_blind_spec_coupled.m`：algebraic 池物种未登记 `BMA_COUPLED_MISSING`、普通 spec 不受影响、登记后 valid、缺 definition `BMA_COUPLED_INVALID`。
+- `bridge/test/plugin-smoke.mjs`：24/24 注册；blind 全生命周期新增 goal ambiguities、coupled_species、equivalence、identifiability open→resolved；freeze/stop/reveal/compare 全部通过。
+- 全量套件、`check_agent.ps1`、`check_isolation.ps1` 结果见 `docs/ACCEPTANCE.md` §7.25。
+
+### Compatibility
+- MINOR：`bma.modelSpec.v1` 不变；新增可选 `metadata.coupled_species`；旧工具名/必填参数/`summary` 字段不变；`rules_version<0.16.0` 的旧 blind 协议不被新门追溯阻塞。
+
 ## [0.15.0] - 2026-11-23
 
 ### Added（BLIND-LIT：只用摘要 + 全部参考文献的盲建模）

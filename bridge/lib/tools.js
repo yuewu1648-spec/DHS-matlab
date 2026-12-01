@@ -385,7 +385,7 @@ export const TOOL_SPECS = [
   {
     name: 'bma_blind_start',
     description:
-      'Seal a primary paper for BLIND-LIT modeling: extract ONLY its abstract, inventory ALL references (a folder, a JSON list and/or the paper bibliography), and make bma_literature_ingest refuse the primary full text until bma_blind_reveal. Use this when the user asks to model the question/goal of a paper using only its abstract plus all references.\n\nInputs: primary_path (required); abstract_path (authoritative UTF-8 text file with only the abstract; use when extraction is unreliable); references_dir (recursive PDF/DOCX/TXT/MD/HTML); references_json (JSON array of citations or {citation,path,url,doi} objects, or a path to such a JSON file); from_primary=true to parse the citation strings of the paper bibliography (only the citation strings are surfaced; the body stays sealed).\nOptions: title, min_rounds (default 3, minimum 2), budget_seconds (0 = none), max_references (default 300), force (overwrite an existing sealed protocol).\n\nReturns: the abstract text (the only primary content exposed), reference inventory + coverage, protocol/abstract paths, warnings and next steps. The primary body, figures and tables are never persisted or returned by this tool.\n\nNote: the seal blocks bma_literature_ingest by path AND SHA-256; do not read the primary file with read/pwsh during modeling (honesty rule of the protocol).',
+      'Seal a primary paper for BLIND-LIT modeling: extract ONLY its abstract, inventory ALL references (a folder, a JSON list and/or the paper bibliography), and make bma_literature_ingest refuse the primary full text until bma_blind_reveal. Use this when the user asks to model the question/goal of a paper using only its abstract plus all references.\n\nInputs: primary_path (required); abstract_path (authoritative UTF-8 text file with only the abstract); references_dir (recursive PDF/DOCX/TXT/MD/HTML); references_json (JSON array of citations or {citation,path,url,doi} objects, or a path to such a JSON file); from_primary=true to parse the citation strings of the paper bibliography (only the citation strings are surfaced; the body stays sealed).\nOptions: title, min_rounds (default 3, minimum 2), budget_seconds (0 = none), max_references (default 300), min_equivalence_modules (default 1), force (overwrite an existing sealed protocol), doi (override DOI detection), abstract_fallback (default true), network_timeout (default 25 s), vocabulary_json (domain-specific BL-1/BL-2 terms; defaults are generic and configurable).\n\nFallback chain for the abstract (BL-5): abstract_path > local section/heading extraction > DOI metadata (Europe PMC, then Crossref). Corrupted/no-text PDFs are retried with PyMuPDF text extraction before failing. Only the abstract text is returned; the primary body, figures and tables are never persisted or returned by this tool.\n\nReturns: abstract text + source, DOI, BL-1 ambiguity / BL-2 coupled-species scan previews, reference inventory + coverage, protocol/abstract paths, warnings and next steps.\n\nNote: the seal blocks bma_literature_ingest by path AND SHA-256; do not read the primary file with read/pwsh during modeling (honesty rule of the protocol).',
     timeoutMs: 300_000,
     method: 'blind.start',
     parameters: {
@@ -398,6 +398,11 @@ export const TOOL_SPECS = [
       min_rounds: numParam('Minimum self-check rounds before stop, default 3 (minimum 2).'),
       budget_seconds: numParam('Total modeling budget in seconds for over_budget accounting (0 = not declared).'),
       max_references: numParam('Hard cap on reference count, default 300 (never truncates silently).'),
+      min_equivalence_modules: numParam('Minimum number of equivalence-class modules required before freeze, default 1.'),
+      doi: strParam('Optional DOI override for abstract metadata fallback.'),
+      abstract_fallback: boolParam('Try DOI metadata (Europe PMC/Crossref) when local abstract extraction fails, default true.'),
+      network_timeout: numParam('Metadata fallback timeout in seconds, default 25.'),
+      vocabulary_json: jsonParam('Optional vocabulary override: {ambiguity_terms:[{id,label,phrases|pattern,impact,strict}], coupled_species:[{id,label,phrases|pattern,unit,impact,strict}], disable:[ids]}. Defaults are generic; the resolved vocabulary is stored in the protocol.'),
       force: boolParam('Overwrite an existing blind protocol for this run (backs up the old protocol.json).'),
       run_dir: strParam('Run directory. Omit to create a new run.'),
       work_dir: strParam('Optional work directory override.'),
@@ -413,6 +418,11 @@ export const TOOL_SPECS = [
       if (a.min_rounds !== undefined) p.min_rounds = a.min_rounds
       if (a.budget_seconds !== undefined) p.budget_seconds = a.budget_seconds
       if (a.max_references !== undefined) p.max_references = a.max_references
+      if (a.min_equivalence_modules !== undefined) p.min_equivalence_modules = a.min_equivalence_modules
+      if (a.doi) p.doi = a.doi
+      if (a.abstract_fallback !== undefined) p.abstract_fallback = a.abstract_fallback
+      if (a.network_timeout !== undefined) p.network_timeout = a.network_timeout
+      if (a.vocabulary_json) p.vocabulary = parseJsonArg(a.vocabulary_json, 'vocabulary_json', {})
       if (a.force !== undefined) p.force = a.force
       if (a.run_dir) p.run_dir = a.run_dir
       return p
@@ -422,8 +432,11 @@ export const TOOL_SPECS = [
       return [
         `Blind-LIT protocol sealed: ${r.primary?.title || '?'}`,
         `- primary: ${r.primary?.source_path || '?'} (${r.primary?.format || '?'}, ${r.primary?.bytes ?? '?'} bytes) | sha256=${String(r.primary?.sha256 || '').slice(0, 16)}...`,
-        `- abstract: source=${r.primary?.abstract_source || '?'} confidence=${r.primary?.abstract_confidence || '?'} chars=${r.primary?.abstract_chars ?? '?'} section=${r.primary?.abstract_section_id || '-'}`,
+        `- abstract: source=${r.primary?.abstract_source || '?'} confidence=${r.primary?.abstract_confidence || '?'} chars=${r.primary?.abstract_chars ?? '?'} section=${r.primary?.abstract_section_id || '-'}${r.primary?.doi ? ` doi=${r.primary.doi}` : ''}`,
         r.primary?.abstract_text ? `\n--- PRIMARY ABSTRACT (the only primary content you may use) ---\n${clip(r.primary.abstract_text, 5000)}` : '',
+        (r.ambiguities?.detected || []).length ? `- BL-1 detected ambiguous terms: ${(r.ambiguities.detected || []).map((x) => `${x.id} [${x.impact}] "${clip(x.quote, 120)}"`).join(' | ')}` : '- BL-1 detected ambiguous terms: none',
+        (r.ambiguities?.missing || []).length ? `  missing registrations: ${(r.ambiguities.missing || []).join(', ')} (goal must list ambiguities with >=2 candidates each)` : '',
+        (r.coupled_species?.detected || []).length ? `- BL-2 detected coupled species: ${(r.coupled_species.detected || []).map((x) => x.id).join(', ')} (register via action:"coupled_species")` : '- BL-2 detected coupled species: none',
         `- references: ${cov.total ?? 0} inventoried (read=${cov.read ?? 0}, limited=${cov.limited ?? 0}, pending=${cov.pending ?? 0}); per-reference notes are mandatory`,
         ...listLines(r.references?.items || [], (it) => `  - ${it.id} [${it.access}/${it.status}] ${clip(it.citation || '', 150)}${it.path ? ` (${it.path})` : ''}`, 20),
         `- protocol: ${r.protocol_path}`,
@@ -476,13 +489,16 @@ export const TOOL_SPECS = [
   {
     name: 'bma_blind_check',
     description:
-      'Blind-protocol ledger + self-check loop. Actions:\n- status: coverage, rounds, issues, whether stop is allowed (no mutation).\n- goal: record the modeling question/goal from the abstract plus >=2 success criteria (question >=40 chars).\n- references: append references (references_dir / references_json / from_primary) without touching existing notes.\n- round: append a self-check round. Requires summary (>=80 chars), >=3 checks [{name, result:"pass"|"fail"|"skipped", evidence}], and issues. Any failed check must produce an issue. Issue fields: category (evidence|coverage|units|structure|parameters|identifiability|numerics|reproduction|reporting|other), severity (P0-P3), title, detail; disposition status open|fixed|impossible|over_budget. fixed needs fix+fix_kind(model|parameter|evidence|report|method)+evidence; impossible needs reason (>=80)+why_general (>=60, why it cannot be solved in general)+evidence (>=20); over_budget needs reason+evidence+budget{spent_s,limit_s} with spent_s >= 2*limit_s. A fix_kind="model" requires changed spec hashes in round.model_specs [{name,spec_path}].\n- freeze: models [{name,spec_path,role:"primary"|"alternative"}]; hashes specs; required before stop.\n- stop: enforces the criteria (goal recorded; every reference read or covered by a closed impossible/over_budget issue; rounds >= min_rounds; zero open issues; model frozen; every impossible/over_budget justified) and writes blind/blind_summary.md for the report.\n\nReturns the ledger state and next steps.',
+      'Blind-protocol ledger + self-check loop (BLIND-LIT 0.17). Actions:\n- status: coverage/rounds/issues + BL-1 ambiguities, BL-2 coupled species, BL-3 equivalence, BL-4 identifiability, can_stop (no mutation).\n- goal: record the modeling question/goal from the abstract, >=2 success criteria, and `ambiguities`. The tool scans the abstract with a configurable vocabulary (defaults: as a function of / depends on, delay/lag, threshold/cooperative/sigmoid/Hill, saturation/Michaelis, compartment/two-pool/exchange, feedback/feed-forward/adaptation, hysteresis, biphasic). Each detected phrase needs an entry: {source_term, abstract_quote (verbatim), candidates:[>=2 {id, interpretation (>=10), discriminating_experiment (>=10)}], chosen, choice_reason (>=20), impact:high|medium|low, status:resolved|open}. Strict/high-impact missing items block freeze/stop; medium/low are advisory. The goal also rescans coupled-species mentions.\n- coupled_species: register pool/fast-equilibrium species detected with the same configurable vocabulary (default core phosphate pools AMP/PCr/Pi/ΔG_ATP/ΦΔG are strict; Cr and redox/ion pools NADH/NADPH/GSH/Ca/Mg are advisory). Entry: {id, definition, unit, basis:conservation|fast_equilibrium|pool|other, identifiability_scope:combination_only|identifiable, appears_in?, notes?}. Strict missing entries block freeze/stop; models frozen must also declare registry ids they use in spec metadata.coupled_species. Vocabulary overrides can be supplied at bma_blind_start (vocabulary_json).\n- equivalence: submit >=1 rate-module comparison. Entry: {module, variants:[>=2 {id, expression, parameters}], equivalence:{max_rel_error<=1e-8, n_states>=1, range}, selected, delta_aicc, choice_reason}. delta_aicc>=8 must select the fewest-parameter form. Required before freeze (min_equivalence_modules, default 1).\n- identifiability: read or resolve artifacts/identifiability_actions.json (auto-written by bma_model_identifiability). Without actions_json it reports status; with [{id, status:folded|reported_combination|accepted_limitation|not_applicable|open, resolution (>=20 unless open)}] it records dispositions. Open actions block freeze/stop.\n- references: append references without touching notes.\n- round: append a self-check round. Requires summary (>=80), >=3 checks [{name,result:pass|fail|skipped,evidence}], and issues. A failed check must produce an issue. fixed needs fix+fix_kind+evidence; impossible needs reason(>=80)+why_general(>=60)+evidence(>=20)+data_needed(>=20, BL-6); over_budget needs reason+evidence+budget{spent_s,limit_s} with spent_s>=2*limit_s. fix_kind="model" requires changed spec hashes in model_specs.\n- freeze: models [{name,spec_path,role}]; validates specs (including BL-2 metadata), then enforces BL-1/2/3/4 gates before recording a frozen version.\n- stop: enforces all gates (goal, references, rounds, issues, BL-1..BL-4, frozen model) and writes blind/blind_summary.md.\n\nReturns ledger state, gate status and next steps.',
     timeoutMs: 300_000,
     method: 'blind.check',
     parameters: {
       run_dir: strParam('Run directory with the blind protocol (required).', true),
-      action: strParam('status | goal | references | round | freeze | stop', true),
-      goal_json: jsonParam('For action=goal: {question (>=40 chars), objective?, success_criteria:[>=2], out_of_scope?:[]}.'),
+      action: strParam('status | goal | coupled_species | equivalence | identifiability | references | round | freeze | stop', true),
+      goal_json: jsonParam('For action=goal: {question (>=40 chars), objective?, success_criteria:[>=2], out_of_scope?:[], ambiguities:[{source_term, abstract_quote, candidates:[>=2], chosen, choice_reason, impact, status}]}.'),
+      coupled_species_json: jsonParam('For action=coupled_species: [{id, definition, unit, basis, identifiability_scope, appears_in?, notes?}].'),
+      equivalence_json: jsonParam('For action=equivalence: [{module, variants:[>=2 {id,expression,parameters}], equivalence:{max_rel_error,n_states,range}, selected, delta_aicc, choice_reason}].'),
+      actions_json: jsonParam('For action=identifiability: [{id, status:open|folded|reported_combination|accepted_limitation|not_applicable, resolution (>=20 unless open)}].'),
       round_json: jsonParam('For action=round: {summary, checks:[{name,result,evidence}], issues:[...], model_specs:[{name,spec_path,role?}], elapsed_seconds?}.'),
       models_json: jsonParam('For action=freeze: [{name, spec_path, role:"primary"|"alternative"}].'),
       references_dir: strParam('For action=references: folder to append.'),
@@ -497,6 +513,9 @@ export const TOOL_SPECS = [
       const p = { action: a.action }
       if (a.run_dir) p.run_dir = a.run_dir
       if (a.goal_json) p.goal = parseJsonArg(a.goal_json, 'goal_json', {})
+      if (a.coupled_species_json) p.coupled_species = parseJsonArg(a.coupled_species_json, 'coupled_species_json', [])
+      if (a.equivalence_json) p.equivalence = parseJsonArg(a.equivalence_json, 'equivalence_json', [])
+      if (a.actions_json) p.actions = parseJsonArg(a.actions_json, 'actions_json', [])
       if (a.round_json) p.round = parseJsonArg(a.round_json, 'round_json', {})
       if (a.models_json) p.models = parseJsonArg(a.models_json, 'models_json', [])
       if (a.references_dir) p.references_dir = a.references_dir
@@ -514,6 +533,10 @@ export const TOOL_SPECS = [
         `Blind protocol: ${r.status || '?'} (sealed=${r.sealed ?? '?'}) | ${r.primary?.title || ''}`,
         `- goal recorded: ${r.question?.recorded ? 'yes' : 'NO'}${r.question?.question ? ` :: ${clip(r.question.question, 220)}` : ''}`,
         `- references: read ${cov.read ?? 0}/${cov.total ?? 0}; limited ${cov.limited ?? 0}; pending ${cov.pending ?? 0}`,
+        `- BL-1 ambiguities: registered ${r.ambiguities?.registered ?? 0}, detected ${r.ambiguities?.detected ?? 0}, missing [${(r.ambiguities?.missing || []).join(', ')}]${(r.ambiguities?.open_high || []).length ? `, open-high [${(r.ambiguities.open_high || []).join(', ')}]` : ''}${(r.ambiguities?.missing_advisory || []).length ? `, advisory [${(r.ambiguities.missing_advisory || []).join(', ')}]` : ''}`,
+        `- BL-2 coupled species: entries ${r.coupled_species?.entries ?? 0}, detected ${r.coupled_species?.detected ?? 0}, missing [${(r.coupled_species?.missing || []).join(', ')}]${(r.coupled_species?.missing_advisory || []).length ? `, advisory [${(r.coupled_species.missing_advisory || []).join(', ')}]` : ''}`,
+        `- BL-3 equivalence: ${r.equivalence?.modules ?? 0}/${r.equivalence?.min_modules ?? '?'} modules${(r.equivalence?.module_ids || []).length ? ` [${(r.equivalence.module_ids || []).join(', ')}]` : ''}`,
+        `- BL-4 identifiability: ${r.identifiability?.status || 'missing'} (open ${r.identifiability?.open ?? 0}/${r.identifiability?.total ?? 0})`,
         `- self-check rounds: ${r.rounds_completed ?? 0}/${r.min_rounds ?? '?'}; issues: total ${iss.total ?? 0}, open ${iss.open ?? 0}, fixed ${iss.fixed ?? 0}, impossible ${iss.impossible ?? 0}, over_budget ${iss.over_budget ?? 0}`,
         (iss.open_ids || []).length ? `  open ids: ${(iss.open_ids || []).join(', ')}` : '',
         `- model: frozen=${m.frozen ?? false} v${m.current ?? 0} (${m.versions ?? 0} snapshot(s))`,
@@ -522,6 +545,9 @@ export const TOOL_SPECS = [
         r.round?.number ? `- round ${r.round.number}: added [${(r.round.issues_added || []).join(', ')}], closed [${(r.round.issues_closed || []).join(', ')}], open [${(r.round.issues_open || []).join(', ')}]` : '',
         r.round?.model_specs?.length ? `  model hashes: ${r.round.model_specs.map((x) => `${x.name}:${String(x.sha256).slice(0, 12)}`).join(', ')}` : '',
         r.references_added?.added_count !== undefined ? `- references added: ${r.references_added.added_count} (total ${r.references_added.total})` : '',
+        r.coupled_species_result ? `- coupled species registered: ${r.coupled_species_result.count ?? 0}; missing [${(r.coupled_species_result.missing || []).join(', ')}]` : '',
+        r.equivalence_result ? `- equivalence modules: ${r.equivalence_result.total ?? 0} [${(r.equivalence_result.modules || []).join(', ')}]` : '',
+        r.identifiability_result ? `- identifiability actions: ${r.identifiability_result.status ?? '?'} (open ${r.identifiability_result.open ?? 0}/${r.identifiability_result.total ?? 0})` : '',
         r.freeze?.version ? `- frozen v${r.freeze.version}: ${r.freeze.primary_spec} sha=${String(r.freeze.primary_sha256 || '').slice(0, 16)}...` : '',
         r.stop_result?.verdict ? `- stop verdict: ${r.stop_result.verdict}; summary: ${r.stop_result.summary_path}` : '',
         r.protocol_path ? `- protocol: ${r.protocol_path}` : '',
@@ -582,7 +608,7 @@ export const TOOL_SPECS = [
   {
     name: 'bma_model_validate',
     description:
-      'Validate and normalize a bma.modelSpec.v1 JSON model specification with MATLAB. This is the mandatory quality gate before any simulation or fit. Checks: required fields and ids, unique ids, rate-law parameter/species references, stoichiometry species, unit strings (against the knowledge-base unit vocabulary), numeric value/bounds consistency, output expressions, optional evidence format. Returns structured errors with codes, JSON paths and fix hints, plus the normalized spec written to <run_dir>/models/<name>/spec.json. Loop on this tool until valid=true.\n\nInput: pass spec_path (preferred; write the JSON with the file tools) or spec_json (JSON string).',
+      'Validate and normalize a bma.modelSpec.v1 JSON model specification with MATLAB. This is the mandatory quality gate before any simulation or fit. Checks: required fields and ids, unique ids, rate-law parameter/species references, stoichiometry species, unit strings (against the knowledge-base unit vocabulary), numeric value/bounds consistency, output expressions, optional evidence format, and (0.16.0) metadata.coupled_species entries for pool/fast-equilibrium species (AMP/PCr/Pi/ΔG_ATP/ΦΔG; algebraically coupled species must declare definition, unit, basis and combination_only identifiability). Returns structured errors with codes, JSON paths and fix hints, plus the normalized spec written to <run_dir>/models/<name>/spec.json. Loop on this tool until valid=true.\n\nInput: pass spec_path (preferred; write the JSON with the file tools) or spec_json (JSON string).',
     timeoutMs: 180_000,
     method: 'spec.validate',
     parameters: {
@@ -612,6 +638,44 @@ export const TOOL_SPECS = [
         errs.length ? `errors:\n${errs.join('\n')}` : '',
         warns.length ? `warnings:\n${warns.join('\n')}` : '',
       ]
+        .filter(Boolean)
+        .join('\n')
+    },
+  },
+
+  {
+    name: 'bma_evidence_check',
+    description:
+      'Verify that model evidence quotes really occur in the run\'s ingested literature text. Searches <run_dir>/literature/<doc>/text.txt and <run_dir>/blind/refs/<id>/text.txt with whitespace/quote/dash normalization; only measured/estimated entries are verified (assumed/fitted are reported as skipped). Call it after writing the spec and before fitting/reporting: any not_found/too_short/invalid entry must be corrected by copying the exact sentence from text.txt, or relabeled as assumed with a written basis. Returns per-entry location/parameter_id/type/quote/status/doc_id/text_path/suggestion plus counts (checked/verified/missing/skipped/invalid).',
+    timeoutMs: 180_000,
+    method: 'evidence.check',
+    parameters: {
+      spec_path: strParam('Path to the validated model spec JSON.', true),
+      run_dir: strParam('Run directory containing literature/<doc>/text.txt or blind/refs/<id>/text.txt (required).', true),
+      work_dir: strParam('Optional work directory override.'),
+    },
+    outputSchema: { type: 'object', additionalProperties: false, properties: { summary: { type: 'string', required: true } } },
+    buildParams: (a) => specParams(a),
+    summarize: (r) => {
+      const head =
+        r.checked === 0 && r.ok
+          ? 'Evidence check: NO VERIFIABLE EVIDENCE'
+          : r.ok
+            ? 'Evidence check PASSED'
+            : 'Evidence check NEEDS FIX'
+      const counts = `- checked=${r.checked ?? 0} verified=${r.verified ?? 0} missing=${r.missing ?? 0} skipped=${r.skipped ?? 0} invalid=${r.invalid ?? 0}`
+      const files = r.n_texts
+        ? `- text files: ${r.n_texts} (${(r.text_files || []).slice(0, 5).join(', ')})`
+        : ''
+      const bad = (r.entries || []).filter(
+        (e) => e && ['not_found', 'too_short', 'invalid'].includes(e.status)
+      )
+      const rows = bad.slice(0, 8).map(
+        (e) =>
+          `- ${e.status}: ${e.location}${e.parameter_id ? ` [${e.parameter_id}]` : ''} "${String(e.quote || '').slice(0, 80)}"`
+      )
+      const warns = (r.warnings || []).map((w) => `- ${w}`)
+      return [head, counts, files, r.reason ? `- ${r.reason}` : '', ...rows, ...warns]
         .filter(Boolean)
         .join('\n')
     },
@@ -807,14 +871,14 @@ export const TOOL_SPECS = [
   {
     name: 'bma_model_fit',
     description:
-      'Estimate model parameters from experimental data with MATLAB (bounded multi-start least squares, lsqnonlin with fmincon fallback). data_csv must have a first "time" column and one column per observed output; output_map_json maps spec output ids to CSV column names, e.g. {"P_obs":"P_obs"}. options_json: {params_to_fit:["k1",...], multistart:8, max_iter:200, weights:[...], param_bounds:{id:[lb,ub]}, time_unit}. Fixed parameters keep their spec values.\n\nReturns: fitted parameters with standard errors and 95% CIs, fit metrics (R², RMSE, NRMSE, AICc, BIC, loglik), predictions/residuals CSVs, fitted spec path, figures, and warnings (local minima, ill-conditioning). Use bma_model_identifiability afterwards — individual parameters of a lumped model may not be identifiable even with an excellent fit.',
+      'Estimate model parameters from experimental data with MATLAB (bounded multi-start least squares, lsqnonlin with fmincon fallback). data_csv must have a first "time" column and one column per observed output; output_map_json maps spec output ids to CSV column names, e.g. {"P_obs":"P_obs"}. options_json: {params_to_fit:["k1",...], multistart:8, max_iter:200, weights:[...], param_bounds:{id:[lb,ub]}, time_unit, time_end, n}. time_unit declares the CSV time unit and is converted to spec.time.unit (e.g., data in min, spec in s); when omitted the column is assumed to already use spec.time.unit. Fixed parameters keep their spec values.\n\nReturns: fitted parameters with standard errors and 95% CIs, fit metrics (R², RMSE, NRMSE, AICc, BIC, loglik), predictions/residuals CSVs, fitted spec path, figures, and warnings (local minima, ill-conditioning). Use bma_model_identifiability afterwards — individual parameters of a lumped model may not be identifiable even with an excellent fit.',
     timeoutMs: 1_800_000,
     method: 'fit.estimate',
     parameters: {
       spec_path: strParam('Path to the validated model spec JSON.', true),
       data_csv: strParam('Path to the data CSV (relative to work_dir or absolute).', true),
       output_map_json: jsonParam('JSON object mapping spec output ids to CSV columns, e.g. {"P_obs":"P_obs"}.', true),
-      options_json: jsonParam('Optional JSON object with estimation options (params_to_fit, multistart, max_iter, weights).'),
+      options_json: jsonParam('Optional JSON object with estimation options (params_to_fit, multistart, max_iter, weights, param_bounds, time_unit, time_end, n).'),
       run_dir: strParam('Run directory. Omit to create a new run.'),
       work_dir: strParam('Optional work directory override.'),
     },
@@ -828,6 +892,11 @@ export const TOOL_SPECS = [
     summarize: (r) => [
       `Parameter estimation finished (fit ${r.fit_id || ''}).`,
       `- metrics: ${summariseMetrics(r.metrics || {})}`,
+      r.data && r.data.time_unit_source && (r.data.time_factor ?? 1) !== 1
+        ? `- time unit: ${r.data.time_unit_source} -> ${r.data.time_unit_target} (x${r.data.time_factor})`
+        : r.data && r.data.time_unit_assumed
+          ? `- time unit: assumed ${r.data.time_unit_target}`
+          : '',
       `- parameters (all):`,
       ...summariseParams(r.params || [], 50),
       r.solver_info
@@ -848,7 +917,7 @@ export const TOOL_SPECS = [
   {
     name: 'bma_model_identifiability',
     description:
-      'Assess structural and practical identifiability of model parameters with MATLAB: sensitivity-matrix rank and null-space parameter combinations, Fisher information, parameter correlation matrix and condition number, optional profile likelihood for one parameter. Run this after (or instead of) fitting to report honestly which parameters are constrained by the data and which are only identifiable as combinations. Optionally pass data_csv + output_map_json for data-based (practical) identifiability.',
+      'Assess structural and practical identifiability of model parameters with MATLAB: sensitivity-matrix rank and null-space parameter combinations, Fisher information, parameter correlation matrix and condition number, optional profile likelihood for one parameter. Run this after (or instead of) fitting to report honestly which parameters are constrained by the data and which are only identifiable as combinations. Optionally pass data_csv + output_map_json for data-based (practical) identifiability.\n\nBL-4: with run_dir, it also writes <run>/artifacts/identifiability_actions.json with open actions (collinear pairs / null-space directions). In BLIND-LIT, bma_blind_check action:"identifiability" must resolve those actions (folded / reported_combination / accepted_limitation) before freeze/stop.',
     timeoutMs: 1_800_000,
     method: 'fit.identifiability',
     parameters: {
@@ -873,6 +942,7 @@ export const TOOL_SPECS = [
       `- practical: ${JSON.stringify(r.practical || {}).slice(0, 1500)}`,
       r.correlations ? `- correlations: ${clip(JSON.stringify(r.correlations), 1200)}` : '',
       r.table_path ? `- table: ${r.table_path}` : '',
+      r.identifiability_actions_path ? `- BL-4 actions: ${r.identifiability_actions_path} (open=${r.identifiability_actions_open ?? '?'})` : '',
       r.profile ? `- profile likelihood: ${JSON.stringify({param: r.profile.param, ci: r.profile.ci, path: r.profile.path})}` : '',
       r.profile_requested && !r.profile ? `- profile requested but not produced: ${r.profile_reason || 'unknown'}` : '',
       (r.warnings || []).length ? `warnings: ${(r.warnings || []).join('; ')}` : '',

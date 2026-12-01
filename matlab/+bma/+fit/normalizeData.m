@@ -15,6 +15,8 @@ function d = normalizeData(dataIn, m, opts)
 %   weights    [] 或 n×p 权重（非负、有限）
 %   source     数据来源描述
 %   warnings   cellstr
+%   time_unit_source/target, time_factor  数据时间单位→spec.time.unit 的换算
+%   time_unit_assumed  未给 opts.time_unit 时按 spec 单位处理的标记
 %
 % 说明：拟合只需 output id → 数据列的映射；若调用方未提供 output_map，
 % 则按 m.outputs 中与数据列同名的 output 自动匹配；仍匹配不到时，若列数
@@ -25,7 +27,9 @@ if nargin < 3 || isempty(opts)
 end
 
 d = struct('t', [], 'Y', [], 'colIds', {{}}, 'colNames', {{}}, ...
-    'weights', [], 'source', 'struct', 'warnings', {{}});
+    'weights', [], 'source', 'struct', 'warnings', {{}}, ...
+    'time_unit_source', '', 'time_unit_target', '', 'time_factor', 1, ...
+    'time_unit_assumed', false);
 if isempty(dataIn)
     error('bma:fit:noData', '拟合数据为空：请提供数据 struct、CSV 路径或 data.table。');
 end
@@ -169,6 +173,7 @@ if numel(d.t) > 1
     end
 end
 d.t = d.t(:);
+d = applyTimeUnit(d, m, opts);
 
 keep = isfinite(d.t);
 if any(~keep)
@@ -225,7 +230,7 @@ if nCol < 2
 end
 fmt = repmat('%f', 1, nCol);
 C = textscan(fid, fmt, 'Delimiter', ',', 'CollectOutput', true, ...
-    'TreatAsEmpty', {'NA', 'NaN', '', 'null'}, 'EmptyValue', NaN);
+    'TreatAsEmpty', {'NA', 'NaN', 'null'}, 'EmptyValue', NaN);
 M = C{1};
 if isempty(M)
     error('bma:fit:csvEmpty', '数据 CSV 没有可解析的数值行：%s', path);
@@ -268,6 +273,50 @@ if iscell(V) || isstring(V)
 end
 Y = double(V);
 names = tblNames(cols);
+end
+
+function d = applyTimeUnit(d, m, opts)
+%APPLYTIMEUNIT Convert the data time axis to spec.time.unit when requested.
+%   opts.time_unit declares the CSV/struct time unit. When omitted, the data
+%   is assumed to already use spec.time.unit (recorded as an assumption).
+d.time_unit_source = '';
+d.time_unit_target = '';
+d.time_factor = 1;
+d.time_unit_assumed = false;
+target = specTimeUnit(m);
+src = '';
+if isfield(opts, 'time_unit') && ~isempty(opts.time_unit)
+    src = char(string(opts.time_unit));
+end
+if isempty(src)
+    if ~isempty(target)
+        d.time_unit_source = target;
+        d.time_unit_target = target;
+        d.time_unit_assumed = true;
+    end
+    return
+end
+if isempty(target)
+    error('bma:fit:noSpecTimeUnit', ...
+        'spec.time.unit 为空，无法把数据时间从 "%s" 换算。', src);
+end
+f = bma.fit.timeFactor(src, target);
+d.time_unit_source = src;
+d.time_unit_target = target;
+d.time_factor = f;
+if f ~= 1
+    d.t = d.t * f;
+    d.warnings{end + 1} = sprintf('时间列按 %s→%s 换算（×%g）。', src, target, f);
+end
+end
+
+function u = specTimeUnit(m)
+u = '';
+if isstruct(m) && isfield(m, 'spec') && isstruct(m.spec) ...
+        && isfield(m.spec, 'time') && isstruct(m.spec.time) ...
+        && isfield(m.spec.time, 'unit') && ~isempty(m.spec.time.unit)
+    u = char(string(m.spec.time.unit));
+end
 end
 
 function ids = modelOutputIds(m)

@@ -1,11 +1,17 @@
-function st = evaluateStop(p)
+function st = evaluateStop(p, runDir)
 %EVALUATESTOP Decide whether the blind protocol may stop modeling.
 %   st = bma.blind.internal.evaluateStop(p)
+%   st = bma.blind.internal.evaluateStop(p, runDir)
 %
 %   Stop is allowed only when: the question/goal is recorded; every reference is
 %   read or covered by a closed impossible/over_budget issue; the minimum number
 %   of self-check rounds ran; no issue is open; every impossible/over_budget
-%   closure carries the required justification; and the model is frozen.
+%   closure carries the required justification; BL-1 ambiguities, BL-2 coupled
+%   species, BL-3 equivalence classes and BL-4 identifiability actions are all
+%   resolved; and the model is frozen.
+if nargin < 2
+    runDir = '';
+end
 refs = p.references;
 cov = bma.blind.internal.computeCoverage(refs);
 issues = bma.blind.internal.asStructList(p.selfcheck.issues);
@@ -19,6 +25,91 @@ if isfield(p, 'question') && isstruct(p.question)
 end
 if isempty(q)
     reasons{end + 1} = '建模问题/目标尚未记录（bma_blind_check action:"goal"）'; %#ok<AGROW>
+end
+
+% ---- BL-1..BL-4 gates only apply to protocols created with rules_version>=0.16.0
+strictNew = bma.blind.internal.rulesAtLeast(p, '0.16.0');
+ambScan = struct('detected', {{}}, 'missing', {{}});
+missingAmb = {};
+openHigh = {};
+missingCoupled = {};
+eqEntries = {};
+minEq = 1;
+ident = struct('exists', false, 'open', 0, 'total', 0, 'status', 'missing');
+
+% ---- BL-1: abstract ambiguities -----------------------------------------
+if strictNew
+ambScan = struct('detected', {{}}, 'missing', {{}});
+if isstruct(p.question) && isfield(p.question, 'ambiguity_scan') && ...
+        isstruct(p.question.ambiguity_scan)
+    ambScan = p.question.ambiguity_scan;
+end
+missingAmb = asCellstr(getField(ambScan, 'missing_strict', {}));
+missingAmbAll = asCellstr(getField(ambScan, 'missing', {}));
+missingAmbAdv = setdiff(missingAmbAll, missingAmb);
+if ~isempty(missingAmb)
+    reasons{end + 1} = sprintf( ...
+        '摘要检测到 %d 个 strict 含糊表述尚未登记：%s（action:"goal" 的 ambiguities）', ...
+        numel(missingAmb), strjoin(missingAmb, ', ')); %#ok<AGROW>
+end
+openHigh = {};
+ambEntries = bma.blind.internal.asStructList(getField(p.question, 'ambiguities', {}));
+for k = 1:numel(ambEntries)
+    if strcmpi(char(getStr(ambEntries{k}, 'status', '')), 'open') && ...
+            strcmpi(char(getStr(ambEntries{k}, 'impact', '')), 'high')
+        openHigh{end + 1} = char(getStr(ambEntries{k}, 'id', '')); %#ok<AGROW>
+    end
+end
+if ~isempty(openHigh)
+    reasons{end + 1} = sprintf( ...
+        '高影响含糊表述仍为 open：%s（需给出候选解释/判别实验，或显式接受限制）', ...
+        strjoin(openHigh, ', ')); %#ok<AGROW>
+end
+
+% ---- BL-2: coupled species registry -------------------------------------
+missingCoupled = asCellstr(getField(getField(p, 'coupled_species', struct()), ...
+    'missing_strict', {}));
+missingCoupledAll = asCellstr(getField(getField(p, 'coupled_species', struct()), ...
+    'missing', {}));
+missingCoupledAdv = setdiff(missingCoupledAll, missingCoupled);
+if ~isempty(missingCoupled)
+    reasons{end + 1} = sprintf( ...
+        '代数耦合物种尚未登记：%s（action:"coupled_species"）', ...
+        strjoin(missingCoupled, ', ')); %#ok<AGROW>
+end
+
+% ---- BL-3: equivalence classes / parsimony ------------------------------
+eqEntries = bma.blind.internal.asStructList(getField(p, 'equivalence', {}));
+minEq = 1;
+if isstruct(p.options) && isfield(p.options, 'min_equivalence_modules') && ...
+        ~isempty(p.options.min_equivalence_modules)
+    minEq = double(p.options.min_equivalence_modules);
+end
+if numel(eqEntries) < minEq
+    reasons{end + 1} = sprintf( ...
+        '速率等价类/简约性证明不足：%d/%d 个模块（action:"equivalence"）', ...
+        numel(eqEntries), minEq); %#ok<AGROW>
+else
+    eqCheck = bma.blind.internal.validateEquivalence(eqEntries);
+    if ~isempty(eqCheck.errors)
+        reasons{end + 1} = sprintf('等价类登记不合法：%s', ...
+            strjoin(eqCheck.errors, '；')); %#ok<AGROW>
+    end
+end
+
+% ---- BL-4: identifiability actions --------------------------------------
+ident = struct('exists', false, 'open', 0, 'total', 0, 'status', 'missing');
+if ~isempty(runDir)
+    ident = bma.blind.internal.identifiabilityStatus(runDir);
+    if ~ident.exists
+        reasons{end + 1} = ['缺少 artifacts/identifiability_actions.json：' ...
+            '先运行 bma_model_identifiability（BL-4 自动生成）']; %#ok<AGROW>
+    elseif ident.open > 0
+        reasons{end + 1} = sprintf( ...
+            '可辨识性仍有 %d/%d 个 open 动作（action:"identifiability"）', ...
+            ident.open, ident.total); %#ok<AGROW>
+    end
+end
 end
 
 if cov.total == 0
@@ -68,9 +159,11 @@ for k = 1:numel(issues)
         continue
     end
     if strcmp(s, 'impossible')
+        needData = bma.blind.internal.rulesAtLeast(p, '0.16.0');
         if numel(strtrim(char(getStr(issues{k}, 'reason', '')))) < 80 || ...
                 numel(strtrim(char(getStr(issues{k}, 'why_general', '')))) < 60 || ...
-                numel(strtrim(char(getStr(issues{k}, 'evidence', '')))) < 20
+                numel(strtrim(char(getStr(issues{k}, 'evidence', '')))) < 20 || ...
+                (needData && numel(strtrim(char(getStr(issues{k}, 'data_needed', '')))) < 20)
             badClosed{end + 1} = id; %#ok<AGROW>
         end
     elseif strcmp(s, 'over_budget')
@@ -105,6 +198,29 @@ st.min_rounds = minR;
 st.issues = bma.blind.internal.issueStats(issues);
 st.model = struct('frozen', logical(p.model.frozen), ...
     'current', double(p.model.current), 'versions', numel(p.model.versions));
+st.ambiguities = struct('missing', {missingAmb}, 'open_high', {openHigh}, ...
+    'missing_advisory', {missingAmbAdv}, ...
+    'detected', numel(getField(ambScan, 'detected', {})));
+st.coupled_species = struct('missing', {missingCoupled}, ...
+    'missing_advisory', {missingCoupledAdv}, ...
+    'entries', numel(bma.blind.internal.asStructList(getField( ...
+    getField(p, 'coupled_species', struct()), 'entries', {}))));
+st.equivalence = struct('modules', numel(eqEntries), 'min_modules', minEq);
+st.identifiability = struct('exists', ident.exists, 'open', ident.open, ...
+    'total', ident.total, 'status', ident.status);
+end
+
+% ---------------------------------------------------------------------------
+function c = asCellstr(v)
+if isempty(v)
+    c = {};
+elseif iscell(v)
+    c = cellfun(@char, v(:)', 'UniformOutput', false);
+elseif ischar(v)
+    c = {char(v)};
+else
+    c = {char(string(v))};
+end
 end
 
 % ---------------------------------------------------------------------------

@@ -50,9 +50,9 @@ function check(condition, message) {
 }
 
 apply(fakeCtx)
-check(registered.length >= 24, `registered ${registered.length} bma_* tools (expected >= 24)`)
+check(registered.length >= 25, `registered ${registered.length} bma_* tools (expected >= 25)`)
 const names = registered.map((d) => d.name)
-for (const expected of ['matlab_status', 'bma_model_validate', 'bma_report_build', 'bma_codegen',
+for (const expected of ['matlab_status', 'bma_model_validate', 'bma_evidence_check', 'bma_report_build', 'bma_codegen',
   'bma_blind_start', 'bma_blind_note', 'bma_blind_check', 'bma_blind_reveal']) {
   check(names.includes(expected), `tool ${expected} registered`)
 }
@@ -79,6 +79,49 @@ const validation = await callTool('bma_model_validate', { spec_path: specPath, w
 check(/VALID/.test(validation.summary), 'bma_model_validate returns VALID for the example spec')
 console.log(validation.summary.split('\n').map((line) => `  | ${line}`).join('\n'))
 
+// Evidence quote verification end-to-end: write a text file into the run
+// created by bma_model_validate, then check a verbatim quote through the tool.
+const runDirMatch = validation.summary.match(/- run_dir: (.+)/)
+if (!runDirMatch) {
+  check(false, 'bma_model_validate summary exposes run_dir for evidence check')
+} else {
+  const evidenceRun = path.resolve(workDir, runDirMatch[1].trim())
+  fs.mkdirSync(path.join(evidenceRun, 'literature', 'doc1'), { recursive: true })
+  fs.writeFileSync(
+    path.join(evidenceRun, 'literature', 'doc1', 'text.txt'),
+    'The fitted Km was 12.5 uM.\nA second parameter is not reported.',
+    'utf8'
+  )
+  const evidenceSpec = {
+    schema_version: 'bma.modelSpec.v1',
+    name: 'evidence_smoke',
+    kind: 'ode',
+    time: { unit: 's', start: 0, end: 10, n: 11 },
+    variables: [{ id: 'S', unit: 'uM', initial: { value: 1 } }],
+    parameters: [
+      {
+        id: 'km',
+        unit: 'uM',
+        value: { value: 12.5 },
+        estimate: true,
+        evidence: [{ type: 'measured', quote: 'Km was 12.5 uM', section_id: 'results' }],
+      },
+    ],
+    reactions: [],
+    outputs: [{ id: 'S_obs', unit: 'uM', expression: 'S' }],
+  }
+  const evidenceSpecPath = path.join(workDir, 'evidence_smoke.json')
+  fs.writeFileSync(evidenceSpecPath, JSON.stringify(evidenceSpec), 'utf8')
+  const evidence = await callTool('bma_evidence_check', {
+    spec_path: evidenceSpecPath,
+    run_dir: evidenceRun,
+    work_dir: workDirArg,
+  })
+  check(/Evidence check PASSED/.test(evidence.summary), 'bma_evidence_check verifies a verbatim quote end-to-end')
+  check(/checked=1 verified=1 missing=0/.test(evidence.summary), 'bma_evidence_check counts one verified quote')
+  console.log(evidence.summary.split('\n').map((line) => `  | ${line}`).join('\n'))
+}
+
 // Native PDE Toolbox path: 2D spec is validated without MOL expansion and
 // solved through the heavy worker (pde.simulate).
 const pdeSpec = path.join(projectRoot, 'tests', 'fixtures', 'upgrade', 'pde_toolbox', 'rectangle_2d.json')
@@ -100,7 +143,7 @@ fs.mkdirSync(blindRefDir, { recursive: true })
 fs.writeFileSync(blindPrimary, [
   'Blind smoke primary',
   'Abstract',
-  'We ask whether transporter abundance is controlled by phosphorylation within thirty minutes.',
+  'We ask whether transporter abundance is controlled by phosphorylation as a function of time, and whether a time delay matters. We track AMP and ΔG_ATP within thirty minutes.',
   '1. Introduction',
   'SMOKE_SECRET_BODY must never be readable during blind modeling.',
   'References',
@@ -163,10 +206,95 @@ const goal = await callTool('bma_blind_check', {
       'The model reproduces the reported direction of the abundance decline within thirty minutes.',
       'The model predicts an experiment that distinguishes phosphorylation from transcriptional control.',
     ],
+    ambiguities: [
+      {
+        source_term: 'function_of',
+        abstract_quote: 'as a function of time',
+        candidates: [
+          { id: 'C1', interpretation: 'continuous time dependence', discriminating_experiment: 'dense time-series sampling' },
+          { id: 'C2', interpretation: 'discrete stage switch', discriminating_experiment: 'step change around the switch' },
+        ],
+        chosen: 'C1',
+        choice_reason: 'the abstract gives no evidence for a discrete switch, so model continuous time',
+        impact: 'high',
+        status: 'resolved',
+      },
+      {
+        source_term: 'delay',
+        abstract_quote: 'time delay',
+        candidates: [
+          { id: 'C1', interpretation: 'first-order lag', discriminating_experiment: 'finite initial slope after a step' },
+          { id: 'C2', interpretation: 'pure dead time', discriminating_experiment: 'zero output until the delay elapses' },
+        ],
+        chosen: 'C1',
+        choice_reason: 'a first-order lag is physically realizable and distinguishable from a dead time',
+        impact: 'high',
+        status: 'resolved',
+      },
+    ],
   }),
   work_dir: workDirArg,
 })
-check(/goal recorded: yes/.test(goal.summary), 'bma_blind_check records the modeling goal')
+check(/goal recorded: yes/.test(goal.summary) && /BL-1 ambiguities: registered 2, detected 2, missing \[\]/.test(goal.summary),
+  'bma_blind_check records the modeling goal and BL-1 ambiguities')
+const coupled = await callTool('bma_blind_check', {
+  run_dir: blindRun,
+  action: 'coupled_species',
+  coupled_species_json: JSON.stringify([
+    { id: 'AMP', definition: 'KAK*ADP^2/(ATPtot-ADP)', unit: 'mM', basis: 'fast_equilibrium', identifiability_scope: 'combination_only' },
+    { id: 'dGATP', definition: 'dG0+RT*log(ADP*Pi/ATP)', unit: 'kJ/mol', basis: 'fast_equilibrium', identifiability_scope: 'combination_only' },
+  ]),
+  work_dir: workDirArg,
+})
+check(/coupled species registered: 2; missing \[\]/.test(coupled.summary), 'bma_blind_check registers BL-2 coupled species')
+const equivalence = await callTool('bma_blind_check', {
+  run_dir: blindRun,
+  action: 'equivalence',
+  equivalence_json: JSON.stringify([{
+    module: 'glycolysis',
+    variants: [
+      { id: 'E1', expression: 'VmaxGly*ADP^3/(KgADP^3+ADP^3)', parameters: 5 },
+      { id: 'E2', expression: 'VmaxGly/(1+ks2/(ADP*AMP))', parameters: 1 },
+    ],
+    equivalence: { max_rel_error: 7.5e-16, n_states: 15, range: 'ADP 0.01-1 mM; ATP 3-8 mM' },
+    selected: 'E2',
+    delta_aicc: 8,
+    choice_reason: 'equal fit with delta AICc >= 8; choose the one-parameter product form',
+  }]),
+  work_dir: workDirArg,
+})
+check(/equivalence modules: 1/.test(equivalence.summary), 'bma_blind_check records BL-3 equivalence classes')
+const blindActionsPath = path.join(blindRun, 'artifacts', 'identifiability_actions.json')
+fs.mkdirSync(path.dirname(blindActionsPath), { recursive: true })
+fs.writeFileSync(blindActionsPath, JSON.stringify({
+  schema: 'bma.identifiabilityActions.v1',
+  model: 'smoke_model',
+  rank: 2,
+  n_params: 3,
+  deficient: true,
+  status: 'open',
+  generated_at: new Date().toISOString(),
+  actions: [{
+    id: 'IA1', kind: 'collinear_pair', params: ['VmaxGly', 'KgADP'], metric: -0.99999995,
+    reason: 'strong collinearity', status: 'open', resolution: '', resolved_at: '',
+    created_at: new Date().toISOString(),
+  }],
+}, null, 2), 'utf8')
+const identOpen = await callTool('bma_blind_check', { run_dir: blindRun, action: 'identifiability', work_dir: workDirArg })
+check(/identifiability actions: open \(open 1\/1\)/.test(identOpen.summary),
+  'bma_blind_check reports BL-4 open identifiability actions')
+const identResolved = await callTool('bma_blind_check', {
+  run_dir: blindRun,
+  action: 'identifiability',
+  actions_json: JSON.stringify([{
+    id: 'IA1',
+    status: 'reported_combination',
+    resolution: 'report the VmaxGly/KgADP combination instead of individual confidence intervals',
+  }]),
+  work_dir: workDirArg,
+})
+check(/identifiability actions: resolved \(open 0\/1\)/.test(identResolved.summary),
+  'bma_blind_check resolves BL-4 identifiability actions')
 const roundArgs = {
   summary: 'Round one checks alignment, coverage, specification validity and numerical behavior; the first pass finds no blocking defect and records the results as evidence.',
   checks: [

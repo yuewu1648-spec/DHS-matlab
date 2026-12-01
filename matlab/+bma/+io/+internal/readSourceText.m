@@ -30,14 +30,41 @@ if fmt.binary
         [txt, docxWarnings] = bma.io.internal.docxToText(path, maxBytes);
         warnings = [warnings, docxWarnings];
     else
+        txt = '';
+        readErr = [];
+        fbMsg = '';
         try
             raw = extractFileText(path);
+            txt = char(raw);
         catch err
+            readErr = err;
+        end
+        if strcmpi(fmt.format, 'pdf') && (isempty(strtrim(txt)) || numel(txt) < 50)
+            try
+                [fbText, fbWarn] = bma.io.internal.pdfTextFallback(path);
+                if numel(strtrim(fbText)) > numel(strtrim(txt))
+                    txt = fbText;
+                    warnings = [warnings, fbWarn];
+                    info.reader = 'pymupdf_text';
+                end
+                readErr = [];
+            catch fbErr
+                fbMsg = fbErr.message;
+                if isempty(readErr)
+                    warnings{end + 1} = sprintf( ...
+                        'PDF 文本抽取成功但内容过短，PyMuPDF 回退也未得到文本：%s', ...
+                        fbErr.message);
+                end
+            end
+        end
+        if ~isempty(readErr)
+            if ~isempty(fbMsg)
+                warnings{end + 1} = sprintf('PyMuPDF 文本回退失败：%s', fbMsg);
+            end
             error('bma:io:readFailed', ...
                 '无法读取 %s（%s 格式）：%s。请确认 Text Analytics Toolbox 已授权且文件未损坏。', ...
-                path, fmt.format, err.message);
+                path, fmt.format, readErr.message);
         end
-        txt = char(raw);
     end
     info.text_chars_total = numel(txt);
     if numel(txt) > maxBytes

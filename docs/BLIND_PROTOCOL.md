@@ -14,13 +14,161 @@
 2. 每一篇参考文献都要留下**逐字可核验**的证据笔记；quote 由工具到原文比对。
 3. 停止由台账判据决定，不由“感觉差不多了”决定；剩余问题必须分类为 fixed / impossible / over_budget。
 
+## 1.1 0.16.0：BL-1…BL-6（盲建回归暴露的六类问题）
+
+0.15.0 的锋刃（摘要封印 + 逐篇 quote + 自检停止）在 Mader 2003 盲建中成立，但暴露了六类“能登记却没强制动作”的问题。0.16.0 把它们变成工具门：
+
+| 编号 | 问题 | 机制 | 工具门 |
+|---|---|---|---|
+| BL-1 | 摘要含糊表述（“as a function of…”、“time delay”）未登记，直接选了一种解释 | 扫描摘要中的 function_of/delay/threshold/compartment/feedback；每条要有 ≥2 候选解释 + 判别实验 + 选定理由 | `goal.ambiguities`；`missing`/高影响 `open` 阻塞 freeze/stop |
+| BL-2 | AMP 由 AK 快速平衡钉死，却与 ADP 并列当独立机制；spec 里没有耦合物种清单 | 扫描摘要/问题中的 AMP/PCr/Pi/ΔG_ATP/ΦΔG/Cr；登记 definition/unit/basis/combination_only；spec `metadata.coupled_species` 校验 | `action:"coupled_species"`；未登记阻塞 freeze/stop；`bma_model_validate` 对 algebraic 池物种报 `BMA_COUPLED_MISSING` |
+| BL-3 | 乘积式与 Hill(n=3) 观测等价，却选了 5 参数的 Hill + AMP 调制 | 每个速率模块提交 ≥2 个观测等价写法 + 数值等价误差 + 参数个数 + ΔAICc；ΔAICc≥8 必须选最简 | `action:"equivalence"`；freeze 前至少 1 个模块（可调） |
+| BL-4 | `r(VmaxGly,KgADP)=-0.99999995` 已报告，但没有折叠/处置动作 | `bma_model_identifiability` 自动写 `artifacts/identifiability_actions.json`（共线对/零空间/动作） | `action:"identifiability"` 逐条折叠/报告组合量/接受限制；open 阻塞 freeze/stop |
+| BL-5 | 摘要抽取失败、R2 PDF 损坏 | 摘要：abstract_path → 本地 → DOI（Europe PMC → Crossref）；PDF：Text Analytics 失败/过短时 PyMuPDF 回退 | `bma_blind_start` 自动回退并记录 source；`readSourceText` 自动回退 |
+| BL-6 | impossible 只写“不可解”，没写需要什么数据 | impossible 必填 `data_needed`（≥20 字），与 reason/why_general/evidence 一起写入 summary | `validateIssue` / `evaluateStop` / `blind_summary.md` |
+
+### BL-1 摘要含糊表述登记
+
+`bma_blind_check action:"goal"` 的 `goal_json.ambiguities`：
+
+```json
+{
+  "source_term": "delay",
+  "abstract_quote": "time delay in transport",
+  "candidates": [
+    {"id": "C1", "interpretation": "一阶滞后（有限时间常数）", "discriminating_experiment": "阶跃响应初始斜率有限"},
+    {"id": "C2", "interpretation": "纯死时间（输出延迟后突变）", "discriminating_experiment": "阶跃后输出严格为零直到延迟结束"}
+  ],
+  "chosen": "C1",
+  "choice_reason": "一阶滞后物理可实现，且阶跃响应可与死时间区分",
+  "impact": "high",
+  "status": "resolved"
+}
+```
+
+扫描器识别 5 类触发词：`function_of` / `delay` / `threshold` / `compartment` / `feedback`。`abstract_quote` 必须逐字出现在摘要（归一化后）；每个候选必须有 ≥10 字的解释和 ≥10 字的判别实验；`resolved` 必须有 `chosen` 与 ≥20 字理由。工具把 `missing`（未登记）与 `open_high`（高影响仍 open）写进协议；freeze/stop 都会阻塞。
+
+### BL-2 代数耦合物种清单
+
+`bma_blind_check action:"coupled_species"`：
+
+```json
+[
+  {"id":"AMP","definition":"KAK*ADP^2/(ATPtot-ADP)","unit":"mM",
+   "basis":"fast_equilibrium","identifiability_scope":"combination_only",
+   "appears_in":["glycolysis"],"notes":"AK 快速平衡；只能报告组合量"}
+]
+```
+
+`bma_blind_start`/`goal` 会扫描摘要与问题中的池物种（AMP/PCr/Pi/ΔG_ATP/ΦΔG/Cr），缺条目即 `missing`，freeze/stop 阻塞。spec 侧新增 `metadata.coupled_species`（同结构），`bma.spec.validate` 会：
+- 对 `variables[].kind="algebraic"` 且 id 属于池词表的变量，要求登记；否则 `BMA_COUPLED_MISSING`；
+- 校验 definition/unit/basis/`identifiability_scope`；声明 `identifiable` 时必须给 `identifiable_basis`；
+- 盲建模 freeze 时把协议清单作为 `blind_coupled_species` 传给校验器：本 spec 实际用到的清单 id 必须在 `metadata.coupled_species` 中声明。
+
+边界：静态校验不能从任意内联公式推断“这就是 AMP”；协议层用摘要/问题词表 + 强制清单覆盖这一类语义遗漏。
+
+### BL-3 等价类 + 简约性
+
+`bma_blind_check action:"equivalence"`：
+
+```json
+[{
+  "module": "glycolysis",
+  "variants": [
+    {"id":"E1","expression":"VmaxGly*ADP^3/(KgADP^3+ADP^3)","parameters":5},
+    {"id":"E2","expression":"VmaxGly/(1+ks2/(ADP*AMP))","parameters":1}
+  ],
+  "equivalence": {"max_rel_error": 7.5e-16, "n_states": 15, "range": "ADP 0.01-1 mM; ATP 3-8 mM"},
+  "selected": "E2",
+  "delta_aicc": 8.0,
+  "choice_reason": "同优度下 ΔAICc≥8，按简约性选参数最少的乘积式"
+}]
+```
+
+`max_rel_error` 必须 ≤1e-8；`delta_aicc ≥ 8` 时必须选参数最少的写法（否则 `BMA_EQUIVALENCE_INVALID`）。freeze 前至少 `min_equivalence_modules`（默认 1）个条目；不足 `BMA_EQUIVALENCE_MISSING`。
+
+### BL-4 可辨识性 → 动作
+
+`bma_model_identifiability` 在 `run_dir` 下自动写 `artifacts/identifiability_actions.json`：
+
+```json
+{
+  "schema":"bma.identifiabilityActions.v1",
+  "model":"m7","rank":2,"n_params":5,"deficient":true,"status":"open",
+  "actions":[
+    {"id":"IA1","kind":"collinear_pair","params":["VmaxGly","ks2"],
+     "metric":-1.0,"reason":"灵敏度列相关","status":"open","resolution":""}
+  ]
+}
+```
+
+`bma_blind_check action:"identifiability"` 读取/更新它：
+
+```json
+[{"id":"IA1","status":"reported_combination",
+  "resolution":"报告 VmaxGly/ks2 组合量，不再给个体参数 CI"}]
+```
+
+允许状态：`open|folded|reported_combination|accepted_limitation|not_applicable`。freeze/stop 要求文件存在且 `open=0`；否则 `BMA_IDENTIFIABILITY_MISSING/OPEN`。
+
+### BL-5 抽取鲁棒化
+
+摘要回退链（`bma_blind_start`）：
+1. `abstract_path`（只含摘要的 UTF-8 文本）；
+2. 本地 section/heading/inline 抽取；
+3. DOI 元数据：Europe PMC（`resultType=core`）→ Crossref；URL 编码 DOI，失败重试一次；
+4. 仍失败：`BMA_ABSTRACT_NOT_FOUND`，错误信息带 DOI 与 `abstract_path` 提示。
+
+PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或文本 <50 字符时，调用 PyMuPDF 脚本 `pdf_text_pymupdf.py`（`pymupdf`/`fitz`），文本写入临时 UTF-8 文件后读回；成功时 `info.reader='pymupdf_text'` 并 warning。纯图像扫描件仍可能得到空文本，此时按 `limited`/`abstract_path` 处理，不伪造。
+
+### BL-6 “不可知”报告模板
+
+`impossible` issue 除原有 `reason≥80`、`why_general≥60`、`evidence≥20` 外，新增必填 `data_needed≥20`：
+
+> 一般不可解的理由 + 需要什么数据/实验才能解 + 已试过什么
+
+`blind_summary.md` 的问题台账会追加“所需数据”列内容；缺 `data_needed` 的新协议（rules_version ≥0.16.0）在 `round` 阶段即被拒绝。旧的 0.15.x 协议保持可加载，不追溯阻塞。
+
+## 1.2 0.17.0：词表可配置（去单篇文献特化）
+
+0.16.0 的 BL-1/BL-2 词表来自 Mader 2003 摘要，属于**启发式默认值**，不是协议本体。0.17.0 把它们拆成可配置词表：
+
+```json
+// bma_blind_start(..., vocabulary_json)
+{
+  "ambiguity_terms": [
+    {"id":"ultraslow","label":"超慢过程","phrases":["ultraslow","very slow"],"impact":"high","strict":true}
+  ],
+  "coupled_species": [
+    {"id":"NADH","label":"NADH/NAD+ 池","phrases":["NADH","NAD+"],"unit":"mM","impact":"high","strict":true}
+  ],
+  "disable": ["Cr"]
+}
+```
+
+- 每个 term 可给 `phrases`（自动加词边界）或 `pattern`（直接正则）；`strict` 缺省按 `impact`（high→true，否则 false）。
+- 解析后的完整词表写入 `blind/protocol.json.vocabulary`，复现时不再依赖代码版本。
+- **strict vs advisory**：只有 strict 检测项未登记才阻塞 freeze/stop；advisory 进入 `missing_advisory`，在 `status`/`summary` 中显示但不阻塞。默认 strict：`function_of`/`depends_on`、`delay`、`feedback`，核心磷酸池 `AMP/PCr/Pi/dGATP/PhiDG`；其余默认 advisory。
+- 默认触发词扩充：`depends on/dependent on`、`sigmoid\w*`（含 sigmoidal）、`saturat\w*`、`Michaelis`、`plateau`、`two-pool`、`hysteresis/history-dependent/memory`、`biphasic/non-monotonic/U-shaped`、`adaptation/adaptive`。
+- 默认耦合池扩充：NADH/NAD+、NADPH/NADP+、GSH/GSSG、Ca2+、Mg2+（advisory）。
+- 旧 0.16 协议没有 `missing_strict` 时按 `missing` 处理，保持原阻塞行为；新协议写入 `missing_strict`。
+
+### spec 侧的去硬编码
+
+`bma.spec.validate` 不再把 `AMP/PCr/Pi/...` 固定名单当 error：
+
+- 普通校验：浓度量纲（unit 不含 `/`）的 algebraic 变量被使用但未在 `metadata.coupled_species` 登记 → `BMA_SPEC_WARN_COUPLED_UNREGISTERED`（warning）。
+- blind freeze：`strict_coupled_pool=true` 且 `coupled_pool_ids` 为协议 strict 池 id → 未登记才 `BMA_COUPLED_MISSING`（error）。
+- 通量型 algebraic（如 Jox/Jgly，单位 `mM/s`）不会被误判为池物种；`Pi` 作为普通 algebraic 变量在普通校验中只 warning。
+- 配置的池 id 即使没有同名变量（例如内联 AMP 公式），只要在 `coupled_pool_ids` 中且被使用/声明，也按 strict 规则要求登记。
+
 ## 2. 工具与 RPC
 
 | 工具 | MATLAB 方法 | Worker | 用途 |
 |---|---|---|---|
 | `bma_blind_start` | `blind.start` | heavy | 封印主文献、只抽摘要、建参考文献清单 |
 | `bma_blind_note` | `blind.note` | heavy | 逐篇参考文献笔记 + quote 核验 + coverage |
-| `bma_blind_check` | `blind.check` | control | goal / references / round / freeze / stop 台账 |
+| `bma_blind_check` | `blind.check` | control | goal（含 BL-1 ambiguities）/ coupled_species / equivalence / identifiability / references / round / freeze / stop 台账 |
 | `bma_blind_reveal` | `blind.reveal` | heavy | 解封（stop 后）+ 8 维模型对照 |
 
 `bma.io.ingest` 在读取前调用 `bma.blind.enforceSeal`，因此任何调用路径（包括 `bma_literature_ingest` 以及 MATLAB 内部直接调用）都会命中封印。
@@ -145,8 +293,8 @@
      "severity": "P0|P1|P2|P3", "title": "≥10", "detail": "≥20",
      "status": "open|fixed|impossible|over_budget",
      "fix": "≥20", "fix_kind": "model|parameter|evidence|report|method", "evidence": "≥10",
-     "reason": "≥80", "why_general": "≥60", "budget": {"spent_s": 0, "limit_s": 0},
-     "covers_references": ["R3"]}
+     "reason": "≥80", "why_general": "≥60", "data_needed": "≥20", "evidence": "≥20",
+     "budget": {"spent_s": 0, "limit_s": 0}, "covers_references": ["R3"]}
   ],
   "model_specs": [{"name": "m1", "spec_path": "...", "role": "primary|alternative"}],
   "elapsed_seconds": 600
@@ -158,7 +306,7 @@
 - ≥3 个 checks；每个必须有 name/result/evidence；有 `fail` 必须至少一条 issue。
 - 新 issue 必须有 category/severity/title/detail；id 由工具分配（`I1…`），更新已有 issue 必须带 id。
 - `fixed`：fix ≥20、fix_kind ∈ {model,parameter,evidence,report,method}、evidence ≥10。
-- `impossible`：reason ≥80、why_general ≥60、evidence ≥20。
+- `impossible`：reason ≥80、why_general ≥60、evidence ≥20、data_needed ≥20（rules_version ≥0.16.0；旧协议不追溯）。
 - `over_budget`：reason ≥80、evidence ≥20、budget.spent_s ≥ 2×limit_s（limit_s>0）。
 - `fix_kind="model"`：必须提交 `model_specs`，且至少一个 spec 的 SHA-256 与上一轮不同；否则 `BMA_MODEL_UNCHANGED`。
 - 每个 spec 必须是可通过 `bma.spec.validate` 的 `bma.modelSpec.v1`；否则 `BMA_MODEL_INVALID`。
@@ -169,12 +317,15 @@
 
 全部满足才允许：
 
-1. `question.question` 已记录；
+1. `question.question` 已记录；BL-1 无 `missing_strict`，无高影响 `open`（`missing_advisory` 只显示不阻塞）；
 2. 参考文献总数 > 0；`read == total`，或 `limited`/`pending` 的 id 全部被某个 `impossible`/`over_budget` 问题的 `covers_references` 覆盖；`no_modeling` 不超限；
-3. `rounds >= min_rounds`（默认 3，最小 2）；
-4. 没有 `open` 问题；
-5. 每个 `impossible`/`over_budget` 重新校验论证字段与预算比例；
-6. `model.frozen == true` 且至少有一次冻结版本。
+3. BL-2 无 `missing_strict`（所有 strict 池物种已登记定义/单位/combination_only；advisory 只显示）；
+4. BL-3 等价类 ≥ `min_equivalence_modules` 且全部合法；
+5. BL-4 `artifacts/identifiability_actions.json` 存在且 `open=0`；
+6. `rounds >= min_rounds`（默认 3，最小 2）；
+7. 没有 `open` 问题；
+8. 每个 `impossible`/`over_budget` 重新校验论证字段、`data_needed` 与预算比例；
+9. `model.frozen == true` 且至少有一次冻结版本。
 
 不满足时 `bma:blind:stop_blocked` 返回全部原因。`stop` 写 `blind/blind_summary.md`；`verdict=passed|stopped_with_limits`，后者需要 `note ≥60` 字。
 
@@ -209,5 +360,7 @@
 ## 11. 版本兼容
 
 - 0.15.0 新增，MINOR：4 个 `bma_blind_*` 工具、`blind.*` RPC 方法、`blind/` 产物；旧工具名/参数/返回不变。
+- 0.16.0，MINOR：`blind/protocol.json` 增加 `rules_version`（新协议 `0.16.0`；旧协议缺省按 `0.15.0` 加载，不追溯 BL-1…BL-4/BL-6 门）；新增 `question.ambiguities`、`coupled_species`、`equivalence`、`identifiability` 字段与 `action:"coupled_species"|"equivalence"|"identifiability"`；`bma_model_identifiability` 增写 `artifacts/identifiability_actions.json`；`bma.spec.validate` 新增可选第三参数与 `metadata.coupled_species` 校验（algebraic 池物种未登记为 error，普通 ODE 规格不受影响）；`bma_blind_start` 增可选 `doi`/`abstract_fallback`/`network_timeout`/`min_equivalence_modules`；损坏/无文本 PDF 自动 PyMuPDF 回退；impossible 新协议要求 `data_needed`。旧工具名/必填参数不变。
+- 0.17.0，MINOR：新增 `blindVocabulary` 与 `bma_blind_start` 的 `vocabulary_json`；`blind/protocol.json` 只增 `vocabulary`、`question.ambiguity_scan.missing_strict`、`coupled_species.missing_strict`；检测项增加 `strict`，非 strict 进入 `missing_advisory` 不阻塞；`bma.spec.validate` 去掉固定池名单，普通校验只 warning、blind strict 模式才 error（`coupled_pool_ids` 由协议传入）。旧 0.16 协议无 `missing_strict` 时按 `missing` 兼容。
 - `bma.io.ingest` 新增封印检查；没有 blind 协议的 run 行为完全不变。
 - `bma.util.sha256File` 为复用工具（artifact import 改为调用它，行为不变）。

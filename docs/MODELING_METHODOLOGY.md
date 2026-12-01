@@ -19,17 +19,18 @@
 | 门 | 动作 | 防的错误 |
 |---|---|---|
 | G0 环境 | `matlab_status`（版本/授权/health/workspace_writable） | 用错后端/版本，产物散落；卡死不可见 |
-| G1 文献 | `bma_literature_ingest` + 逐字证据表 + `figures.json` 图清单（BLIND-LIT 模式下不适用：改用 B1/B3，见 §8） | 凭印象编参数；摘要式敷衍；漏掉文献图 |
+| G1 文献 | `bma_literature_ingest` + 逐字证据表（quote 必须能在 `text.txt` 检索）+ `figures.json` 图清单（BLIND-LIT 模式下不适用：改用 B1/B3，见 §8） | 凭印象编参数；引文改写/编造；摘要式敷衍；漏掉文献图 |
 | G2 知识 | `bma_kb_search/get` | 机制族选错；漏掉守恒/量纲约束 |
 | G2.5 图目标 | 为每个必复现 panel 写清图号/caption/轴/条件/模型输出/判据 | 只挑最容易的图；把示意图当数据图 |
 | G3 假设 | ≥2 候选机制 + 可证伪预测 | 先入为主；不可检验的模型 |
-| G4 规格 | 写 `bma.modelSpec.v1`，参数带 evidence/assumed | 无溯源；单位缺失；速率定律非法 |
-| G5 校验 | `bma_model_validate` 必过 | 带着结构错误往下算 |
+| G4 规格 | 写 `bma.modelSpec.v1`，参数带 evidence/assumed（quote 逐字可检索） | 无溯源；引文伪造；单位缺失；速率定律非法 |
+| G5 校验 | `bma_model_validate` 必过；valid=true 后逐条处理 warnings | 带着结构错误/证据缺口往下算 |
 | G6 结构 | `bma_model_analyze`（仅 ODE/MOL；2D/3D 原生 PDE 用 probes/field_stats） | 模型自相矛盾（守恒破坏、无稳态、量纲错）；符号求解卡死 |
 | G6.5 求解器前置 | 写任何自写求解循环前做 A2 雅可比方向导数 + A3 方程残差验收，写入 `solver_preflight.json` | 未验证 J 就写 Newton；用 `||u_new-u||` 当收敛；钳位后不重算残差 |
 | G7 仿真 | 1D/需 fit → `bma_model_simulate(_cases)`；真正 2D/3D/非规则几何且预算允许 → `bma_pde_simulate`（PDE Toolbox，不转 ODE）；条件对齐文献图；经典形式优先（极限环相图/剂量响应/双稳/酶 v-S/时空场） | 不复现文献现象就硬拟合；2D/3D 强行 MOL 或超 max_dof 盲目重跑；用通用图冒充文献图/经典图 |
+| G7.5 数据门（G8 前置，skill 层） | 拟合前核对时间/输出单位、单调/NaN、数据来源（measured/digitized/synthetic）→ `artifacts/data_manifest.json` | 单位错位导致静默错拟合；把 digitized 数据当独立验证 |
 | G8 参数 | `bma_model_fit` + `identifiability` + `sensitivity`（超时先取消） | 过拟合；不可辨识参数给假 CI；重任务拖死会话 |
-| G9 交付 | `validate_fit`/`model_selection`/`report_build`/`codegen`/`artifact_import`；报告含“文献图复现”矩阵（成功+失败 panel） | 无验证、无对比、无复现；报告依赖外部绝对路径；只报成功的图 |
+| G9 交付 | `validate_fit`/`model_selection`/`report_build`/`codegen`/`artifact_import`；报告含“文献图复现”矩阵（成功+失败 panel）与验证强度①/②/③ | 无验证、无对比、无复现；把同数据拟合称为验证；报告依赖外部绝对路径；只报成功的图 |
 
 ### 2.1 计算不可行时的豁免（0.5.0）
 
@@ -95,6 +96,10 @@ G6/G8 可能遇到“符号不可解/单次调用超时”的计算不可行情�
 - 假设与局限必须具体（哪个参数不可辨识、哪组条件未覆盖、哪个竞争机制未排除）。
 - 不编造文献/DOI/数值；未运行的步骤不得声称完成。
 - 交付物：报告（HTML/MD）、模型卡、spec JSON、数据、代码（.m，可选 SimBiology）、图。
+
+### 6.1 完成定义与求助
+
+普通流程的 DoD、何时问人、失败决策表见 `bridge/skills/bio-modeling-workflow/references/definition-of-done.md`；ODE 写法与常见错误见同目录的 `model-spec.md`，DDE/BVP/DAE/PDE 见 `model-spec-kinds.md`。交付前按 DoD 逐条打勾；任何跳过的门必须 `bma_gate_waive` 留痕。
 
 ## 7. 与工具的对应关系
 

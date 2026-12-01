@@ -1,4 +1,4 @@
-function report = validate(spec, workDir)
+function report = validate(spec, workDir, opts)
 %VALIDATE 校验 bma.modelSpec.v1 模型规格（DESIGN §3 §4.4 §5.2）。
 %   report = bma.spec.validate(spec)
 %   report = bma.spec.validate(spec_path)
@@ -29,6 +29,9 @@ function report = validate(spec, workDir)
 % 本函数对“规格不合法”不抛异常，而是返回结构化错误，便于 agent 自纠错。
 if nargin < 1
     spec = [];
+end
+if nargin < 3 || isempty(opts)
+    opts = struct();
 end
 t0 = tic;
 if nargin < 2 || isempty(workDir)
@@ -708,6 +711,9 @@ if ~isstruct(md)
     warnings{end+1} = makeIssue('BMA_SPEC_WARN_METADATA', 'metadata', ...
         'metadata 应为对象', 'metadata 可放 source_docs、agent_notes 等自由字段。', 'warning');
 end
+[csErr, csWarn] = checkCoupledSpecies(norm, md, opts);
+errors = [errors, csErr]; %#ok<AGROW>
+warnings = [warnings, csWarn]; %#ok<AGROW>
 
 % =========================================================================
 % 11. 量纲检查
@@ -750,6 +756,259 @@ end
 % =========================================================================
 % 报告构建与辅助函数
 % =========================================================================
+function [errs, warns] = checkCoupledSpecies(norm, md, opts)
+%CHECKCOUPLEDSPECIES Validate metadata.coupled_species (BL-2, 0.17.0).
+%   Configurable pool ids come from opts.coupled_pool_ids. In strict mode
+%   (blind freeze) any used pool id / concentration-like algebraic species must
+%   be declared; otherwise it is a warning so ordinary specs are not blocked by
+%   a heuristic name list.
+errs = {};
+warns = {};
+strict = false;
+if isstruct(opts) && isfield(opts, 'strict_coupled_pool') && ...
+        ~isempty(opts.strict_coupled_pool)
+    strict = logical(opts.strict_coupled_pool);
+end
+entries = {};
+if isstruct(md) && isfield(md, 'coupled_species') && ~isempty(md.coupled_species)
+    raw = md.coupled_species;
+    if iscell(raw)
+        entries = raw(:)';
+    elseif isstruct(raw)
+        entries = num2cell(raw(:)');
+    else
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', ...
+            'metadata.coupled_species', 'coupled_species 必须是对象数组', ...
+            '每项 {id, definition, unit, basis, identifiability_scope, appears_in?}。');
+        return
+    end
+end
+poolIds = {};
+if isstruct(opts) && isfield(opts, 'coupled_pool_ids') && ...
+        ~isempty(opts.coupled_pool_ids)
+    poolIds = toCellstr(opts.coupled_pool_ids);
+end
+ids = {};
+varIds = {};
+varKind = {};
+if isfield(norm, 'variables')
+    vars = norm.variables;
+    for k = 1:numel(vars)
+        varIds{end + 1} = char(getField(vars(k), 'id', '')); %#ok<AGROW>
+        varKind{end + 1} = lower(strtrim(char(getField(vars(k), 'kind', 'state')))); %#ok<AGROW>
+    end
+end
+paramIds = {};
+if isfield(norm, 'parameters')
+    for k = 1:numel(norm.parameters)
+        paramIds{end + 1} = char(getField(norm.parameters(k), 'id', '')); %#ok<AGROW>
+    end
+end
+allIds = [varIds, paramIds];
+if isfield(norm, 'reactions')
+    for k = 1:numel(norm.reactions)
+        allIds{end + 1} = char(getField(norm.reactions(k), 'id', '')); %#ok<AGROW>
+    end
+end
+if isfield(norm, 'outputs')
+    for k = 1:numel(norm.outputs)
+        allIds{end + 1} = char(getField(norm.outputs(k), 'id', '')); %#ok<AGROW>
+    end
+end
+allIds = allIds(~cellfun(@isempty, allIds));
+
+for k = 1:numel(entries)
+    e = entries{k};
+    if ~isstruct(e)
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', ...
+            sprintf('metadata.coupled_species[%d]', k - 1), ...
+            '条目必须是对象', '示例：{"id":"AMP","definition":"KAK*ADP^2/(ATPtot-ADP)","unit":"mM","basis":"fast_equilibrium","identifiability_scope":"combination_only"}。'); %#ok<AGROW>
+        continue
+    end
+    id = strtrim(char(getField(e, 'id', '')));
+    basePath = sprintf('metadata.coupled_species[%d]', k - 1);
+    if isempty(id)
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', [basePath '.id'], ...
+            '缺少 id', '填写被耦合的物种/量 id（如 AMP）。'); %#ok<AGROW>
+        continue
+    end
+    if any(strcmp(ids, id))
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', [basePath '.id'], ...
+            sprintf('重复的耦合物种 id "%s"', id), '每个 id 只登记一次。'); %#ok<AGROW>
+        continue
+    end
+    ids{end + 1} = id; %#ok<AGROW>
+    definition = strtrim(char(getField(e, 'definition', '')));
+    if numel(definition) < 5
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', [basePath '.definition'], ...
+            '缺少定义式/定义说明', '写清守恒池或快速平衡关系（表达式或文字+表达式）。'); %#ok<AGROW>
+    end
+    unit = strtrim(char(getField(e, 'unit', '')));
+    if isempty(unit)
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', [basePath '.unit'], ...
+            '缺少单位', '耦合物种必须有单位（如 mM、kJ/mol、1）。'); %#ok<AGROW>
+    end
+    basis = lower(strtrim(char(getField(e, 'basis', ''))));
+    if ~any(strcmp(basis, {'conservation', 'fast_equilibrium', 'pool', 'other'}))
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', [basePath '.basis'], ...
+            'basis 必须是 conservation/fast_equilibrium/pool/other', ...
+            '说明该物种为什么不是独立状态变量。'); %#ok<AGROW>
+    end
+    scope = lower(strtrim(char(getField(e, 'identifiability_scope', ''))));
+    if ~any(strcmp(scope, {'combination_only', 'identifiable'}))
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', ...
+            [basePath '.identifiability_scope'], ...
+            'identifiability_scope 必须是 combination_only 或 identifiable', ...
+            '耦合池通常只能定到组合量；若能独立定出，请给 identifiable_basis。'); %#ok<AGROW>
+    elseif strcmp(scope, 'identifiable') && ...
+            numel(strtrim(char(getField(e, 'identifiable_basis', '')))) < 10
+        errs{end + 1} = makeIssue('BMA_COUPLED_INVALID', ...
+            [basePath '.identifiable_basis'], ...
+            '声明 identifiable 时必须给 identifiable_basis（≥10 字符）', ...
+            '说明哪组独立观测把该耦合量拆开；否则应标 combination_only。'); %#ok<AGROW>
+    end
+    appears = getField(e, 'appears_in', {});
+    appears = toCellstr(appears);
+    for j = 1:numel(appears)
+        if isempty(strtrim(appears{j}))
+            continue
+        end
+        if ~any(strcmp(allIds, appears{j}))
+            warns{end + 1} = makeIssue('BMA_SPEC_WARN_COUPLED_APPEARS', ...
+                [basePath '.appears_in'], ...
+                sprintf('appears_in 引用了未知 id "%s"', appears{j}), ...
+                '请写成 spec 中存在的 reaction/output/variable id。', 'warning'); %#ok<AGROW>
+        end
+    end
+    vidx = find(strcmp(varIds, id), 1);
+    if ~isempty(vidx) && strcmp(varKind{vidx}, 'algebraic')
+        expr = strtrim(char(getField(norm.variables(vidx), 'expression', '')));
+        if ~isempty(expr) && ~contains(normalizeFormula(definition), normalizeFormula(expr)) && ...
+                ~contains(normalizeFormula(expr), normalizeFormula(definition))
+            warns{end + 1} = makeIssue('BMA_SPEC_WARN_COUPLED_DEFINITION', ...
+                [basePath '.definition'], ...
+                sprintf('definition 与 algebraic 变量 %s 的 expression 不一致', id), ...
+                '建议 definition 直接复制/包含该 algebraic 变量表达式，便于审计。', 'warning'); %#ok<AGROW>
+        end
+    end
+end
+% Generic candidates: concentration-like algebraic variables used in expressions
+% (fluxes such as Jox with unit mM/s are excluded), plus configured pool ids
+% that are actually referenced by this spec.
+exprs = collectExpressions(norm);
+candidates = {};
+for k = 1:numel(varIds)
+    if ~strcmp(varKind{k}, 'algebraic')
+        continue
+    end
+    unit = strtrim(char(getField(norm.variables(k), 'unit', '')));
+    if isempty(unit) || ~isempty(strfind(unit, '/'))
+        continue
+    end
+    if usedInExpressions(varIds{k}, exprs)
+        candidates{end + 1} = varIds{k}; %#ok<AGROW>
+    end
+end
+for k = 1:numel(poolIds)
+    bid = char(poolIds{k});
+    if isempty(bid)
+        continue
+    end
+    if any(strcmp(allIds, bid)) || usedInExpressions(bid, exprs)
+        candidates{end + 1} = bid; %#ok<AGROW>
+    end
+end
+candidates = unique(candidates);
+for k = 1:numel(candidates)
+    cid = candidates{k};
+    if any(strcmp(ids, cid))
+        continue
+    end
+    if strict
+        errs{end + 1} = makeIssue('BMA_COUPLED_MISSING', ...
+            'metadata.coupled_species', ...
+            sprintf('耦合物种 "%s" 在本 spec 中被使用但未声明', cid), ...
+            '添加 {id, definition, unit, basis, identifiability_scope:"combination_only"}；盲建模 freeze 会强制。'); %#ok<AGROW>
+    else
+        warns{end + 1} = makeIssue('BMA_SPEC_WARN_COUPLED_UNREGISTERED', ...
+            'metadata.coupled_species', ...
+            sprintf('algebraic/池物种 "%s" 未在 metadata.coupled_species 登记', cid), ...
+            '普通校验只警告；盲建模 freeze 会按协议清单强制 error。', 'warning'); %#ok<AGROW>
+    end
+end
+% Blind registry ids that the run declared; strict mode blocks missing ones.
+blindIds = {};
+if isstruct(opts) && isfield(opts, 'blind_coupled_species') && ...
+        ~isempty(opts.blind_coupled_species)
+    blindIds = toCellstr(opts.blind_coupled_species);
+end
+if ~isempty(blindIds)
+    for k = 1:numel(blindIds)
+        bid = char(blindIds{k});
+        if isempty(bid) || any(strcmp(ids, bid))
+            continue
+        end
+        if usedInExpressions(bid, exprs) || any(strcmp(allIds, bid))
+            if strict
+                errs{end + 1} = makeIssue('BMA_COUPLED_MISSING', ...
+                    'metadata.coupled_species', ...
+                    sprintf('盲建模协议登记的耦合物种 "%s" 在本 spec 中被使用但未声明', bid), ...
+                    '在 metadata.coupled_species 增加该 id 的定义/单位/组合量标注。'); %#ok<AGROW>
+            else
+                warns{end + 1} = makeIssue('BMA_SPEC_WARN_COUPLED_UNREGISTERED', ...
+                    'metadata.coupled_species', ...
+                    sprintf('盲建模协议登记的耦合物种 "%s" 未声明', bid), ...
+                    '盲建模 freeze 会强制；普通校验仅警告。', 'warning'); %#ok<AGROW>
+            end
+        end
+    end
+end
+end
+
+function tf = usedInExpressions(id, exprs)
+tf = false;
+pat = ['(?:^|[^A-Za-z0-9_])' regexptranslate('escape', char(id)) ...
+    '(?:$|[^A-Za-z0-9_])'];
+for k = 1:numel(exprs)
+    if ~isempty(regexp(exprs{k}, pat, 'once'))
+        tf = true;
+        return
+    end
+end
+end
+
+function exprs = collectExpressions(norm)
+exprs = {};
+if isfield(norm, 'reactions')
+    for k = 1:numel(norm.reactions)
+        r = norm.reactions(k);
+        if isfield(r, 'rate') && isstruct(r.rate) && isfield(r.rate, 'expression')
+            exprs{end + 1} = char(r.rate.expression); %#ok<AGROW>
+        end
+    end
+end
+if isfield(norm, 'outputs')
+    for k = 1:numel(norm.outputs)
+        e = char(getField(norm.outputs(k), 'expression', ''));
+        if ~isempty(e)
+            exprs{end + 1} = e; %#ok<AGROW>
+        end
+    end
+end
+if isfield(norm, 'variables')
+    for k = 1:numel(norm.variables)
+        e = char(getField(norm.variables(k), 'expression', ''));
+        if ~isempty(e)
+            exprs{end + 1} = e; %#ok<AGROW>
+        end
+    end
+end
+end
+
+function s = normalizeFormula(s)
+s = regexprep(lower(char(s)), '\s+', '');
+end
+
 function report = buildReport(errors, warnings, norm, uc, cons, name, t0)
 report = struct();
 report.schema_version = 'bma.spec.validation.v1';

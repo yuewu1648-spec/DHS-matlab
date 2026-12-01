@@ -82,7 +82,7 @@ if ~isempty(tokens)
     endPos = textEndAfter(sections, startPos, numel(text));
     t = cleanAbstract(text(startPos:endPos));
     t = cutAtKeywords(t);
-    t = cutAtHeading(t, '(?im)^[ \t]*(?:\d+[.)]?\s*)?(?:introduction|background)\b');
+    t = cutAtHeading(t, '(?im)^[ \t]*(?:\d+[.)]?\s*)?(?:introduction|background)\>');
     if numel(t) >= 80
         ab.text = t;
         ab.source = 'regex_heading';
@@ -103,7 +103,7 @@ if ~isempty(ext) && ext(2) < numel(head)
     endPos = min(startPos + 5000, numel(text));
     t = cleanAbstract(text(startPos:endPos));
     t = cutAtKeywords(t);
-    t = cutAtHeading(t, '(?im)^[ \t]*(?:\d+[.)]?\s*)?(?:introduction|background|results)\b');
+    t = cutAtHeading(t, '(?im)^[ \t]*(?:\d+[.)]?\s*)?(?:introduction|background|results)\>');
     if numel(t) >= 80
         ab.text = t;
         ab.source = 'regex_inline';

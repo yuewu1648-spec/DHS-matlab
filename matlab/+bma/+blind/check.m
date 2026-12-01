@@ -25,31 +25,40 @@ roundInfo = struct();
 freezeInfo = struct();
 goalInfo = struct();
 refsInfo = struct();
+specialInfo = struct();
 
 switch action
     case 'status'
         % read-only
     case 'goal'
         [p, goalInfo] = applyGoal(p, params);
+    case 'coupled_species'
+        [p, specialInfo] = applyCoupledSpecies(p, params);
+    case 'equivalence'
+        [p, specialInfo] = applyEquivalence(p, params);
+    case 'identifiability'
+        [p, specialInfo] = applyIdentifiability(workDir, runDir, p, params);
     case 'references'
         [p, refsInfo] = applyReferences(workDir, runDir, p, params);
     case 'round'
         [p, roundInfo] = applyRound(workDir, p, params);
     case 'freeze'
-        [p, freezeInfo] = applyFreeze(workDir, p, params);
+        [p, freezeInfo] = applyFreeze(workDir, runDir, p, params);
     case 'stop'
         [p, roundInfo] = applyStop(workDir, runDir, p, params);
     otherwise
         error('bma:blind:unknown_action', ...
-            ['未知 action "%s"。可用：status / goal / references / round / freeze / stop。'], action);
+            ['未知 action "%s"。可用：status / goal / coupled_species / equivalence / ' ...
+             'identifiability / references / round / freeze / stop。'], action);
 end
 
 p.coverage = bma.blind.internal.computeCoverage(p.references);
 if ~strcmp(action, 'status')
     bma.blind.internal.saveProtocol(runDir, p);
 end
-st = bma.blind.internal.evaluateStop(p);
-r = buildResult(workDir, runDir, p, st, action, roundInfo, freezeInfo, goalInfo, refsInfo);
+st = bma.blind.internal.evaluateStop(p, runDir);
+r = buildResult(workDir, runDir, p, st, action, roundInfo, freezeInfo, goalInfo, ...
+    refsInfo, specialInfo);
 end
 
 % ===========================================================================
@@ -78,11 +87,139 @@ end
 if ~isempty(objective) && numel(objective) < 20
     error('bma:blind:goal_invalid', 'goal.objective 若给出必须 ≥20 字符。');
 end
+abstractText = char(getField(getField(getField(p, 'primary', struct()), 'abstract', struct()), 'text', ''));
+vocab = bma.blind.internal.blindVocabulary(getField(p, 'vocabulary', struct()));
+ambiguitiesIn = bma.blind.internal.asStructList(getField(g, 'ambiguities', {}));
+ambDetected = bma.blind.internal.scanAbstractTerms(abstractText, vocab);
+amb = bma.blind.internal.validateAmbiguities(abstractText, ambiguitiesIn, ambDetected);
+if ~isempty(amb.errors)
+    error('bma:blind:ambiguity_invalid', ...
+        'ambiguous 摘要表述登记不合法：%s', strjoin(amb.errors, '；'));
+end
+coupledText = [abstractText newline question newline strjoin(success, ' ')];
+coupled = bma.blind.internal.validateCoupledSpeciesRegistry(coupledText, ...
+    getField(p.coupled_species, 'entries', {}), vocab);
 p.question = struct('question', question, 'objective', objective, ...
     'success_criteria', {success}, 'out_of_scope', {outOfScope}, ...
+    'ambiguities', {amb.entries}, ...
+    'ambiguity_scan', struct('detected', {ambDetected}, ...
+        'missing', {amb.missing}, 'missing_strict', {amb.missing_strict}, ...
+        'scanned_at', bma.util.nowIso()), ...
     'recorded_at', bma.util.nowIso());
+p.coupled_species.detected = coupled.detected;
+p.coupled_species.missing = coupled.missing;
+p.coupled_species.missing_strict = coupled.missing_strict;
+p.coupled_species.scanned_at = bma.util.nowIso();
+warnings = {};
+if ~isempty(amb.missing)
+    warnings{end + 1} = sprintf( ...
+        '摘要检测到含糊表述但尚未登记：%s；其中 strict 项会阻塞 stop。', ...
+        strjoin(amb.missing, ', '));
+end
+if ~isempty(coupled.missing)
+    warnings{end + 1} = sprintf( ...
+        '问题/判据提到耦合物种但尚未登记：%s；其中 strict 项会阻塞 stop。', ...
+        strjoin(coupled.missing, ', '));
+end
+p.warnings = [p.warnings, warnings];
 info = struct('recorded', true, 'question', question, ...
-    'success_criteria', {success});
+    'success_criteria', {success}, 'ambiguities', {amb.entries}, ...
+    'ambiguity_missing', {amb.missing}, ...
+    'ambiguity_missing_strict', {amb.missing_strict}, ...
+    'coupled_missing', {coupled.missing}, ...
+    'coupled_missing_strict', {coupled.missing_strict});
+end
+
+% ===========================================================================
+function [p, info] = applyCoupledSpecies(p, params)
+entries = bma.blind.internal.asStructList(getField(params, 'coupled_species', {}));
+q = p.question;
+text = [char(getField(getField(getField(p, 'primary', struct()), 'abstract', struct()), 'text', '')) ...
+    newline char(getField(q, 'question', '')) newline ...
+    strjoin(asCellstr(getField(q, 'success_criteria', {})), ' ')];
+out = bma.blind.internal.validateCoupledSpeciesRegistry(text, entries, ...
+    bma.blind.internal.blindVocabulary(getField(p, 'vocabulary', struct())));
+if ~isempty(out.errors)
+    error('bma:blind:coupled_species_invalid', ...
+        '耦合物种登记不合法：%s', strjoin(out.errors, '；'));
+end
+p.coupled_species.entries = out.entries;
+p.coupled_species.detected = out.detected;
+p.coupled_species.missing = out.missing;
+p.coupled_species.missing_strict = out.missing_strict;
+p.coupled_species.scanned_at = bma.util.nowIso();
+if ~isempty(out.missing)
+    p.warnings{end + 1} = sprintf( ...
+        '仍未登记的耦合物种：%s；其中 strict 项会阻塞 freeze/stop。', ...
+        strjoin(out.missing, ', '));
+end
+info = struct('entries', {out.entries}, 'missing', {out.missing}, ...
+    'missing_strict', {out.missing_strict}, 'count', numel(out.entries));
+end
+
+% ===========================================================================
+function [p, info] = applyEquivalence(p, params)
+entries = bma.blind.internal.asStructList(getField(params, 'equivalence', {}));
+if isempty(entries)
+    error('bma:blind:equivalence_invalid', ...
+        'equivalence 必须是非空数组（至少一个速率模块的 ≥2 个观测等价写法）。');
+end
+out = bma.blind.internal.validateEquivalence(entries);
+if ~isempty(out.errors)
+    error('bma:blind:equivalence_invalid', ...
+        '等价类登记不合法：%s', strjoin(out.errors, '；'));
+end
+merged = bma.blind.internal.asStructList(getField(p, 'equivalence', {}));
+for k = 1:numel(out.entries)
+    newItem = out.entries{k};
+    replaced = false;
+    for j = 1:numel(merged)
+        if strcmpi(char(getStr(merged{j}, 'module', '')), ...
+                char(getStr(newItem, 'module', '')))
+            merged{j} = newItem;
+            replaced = true;
+            break
+        end
+    end
+    if ~replaced
+        merged{end + 1} = newItem; %#ok<AGROW>
+    end
+end
+p.equivalence = merged;
+info = struct('added', numel(out.entries), 'total', numel(merged), ...
+    'modules', {{}});
+mods = {};
+for k = 1:numel(merged)
+    mods{end + 1} = char(getStr(merged{k}, 'module', '')); %#ok<AGROW>
+end
+info.modules = mods;
+end
+
+% ===========================================================================
+function [p, info] = applyIdentifiability(workDir, runDir, p, params)
+resolutions = bma.blind.internal.asStructList(getField(params, 'actions', {}));
+if isempty(resolutions)
+    resolutions = bma.blind.internal.asStructList(getField(params, 'identifiability_actions', {}));
+end
+if ~isempty(resolutions)
+    bma.blind.internal.resolveIdentifiabilityActions(runDir, resolutions);
+end
+s = bma.blind.internal.identifiabilityStatus(runDir);
+if ~s.exists
+    error('bma:blind:identifiability_missing', ...
+        ['缺少 artifacts/identifiability_actions.json；先运行 bma_model_identifiability ' ...
+         '（会按 BL-4 自动生成该清单）。']);
+end
+relPath = bma.util.relPath(workDir, s.path);
+p.identifiability = struct('actions_path', relPath, ...
+    'open', double(s.open), 'total', double(s.total), ...
+    'status', s.status, 'checked_at', bma.util.nowIso());
+info = struct('path', relPath, 'open', double(s.open), ...
+    'total', double(s.total), 'status', s.status);
+if s.open > 0
+    p.warnings{end + 1} = sprintf( ...
+        '可辨识性仍有 %d/%d 个动作处于 open；freeze/stop 会被阻塞。', s.open, s.total);
+end
 end
 
 % ===========================================================================
@@ -223,7 +360,8 @@ for k = 1:numel(issueInputs)
         issue = fillIssueDefaults(issues{idx});
         before = lower(strtrim(char(getStr(issue, 'status', 'open'))));
         issue = mergeIssue(issue, in);
-        issue = validateIssue(issue, false);
+        issue = validateIssue(issue, false, ...
+            bma.blind.internal.rulesAtLeast(p, '0.16.0'));
         after = lower(strtrim(char(getStr(issue, 'status', 'open'))));
         if strcmp(after, 'fixed') && strcmpi(char(getStr(issue, 'fix_kind', '')), 'model')
             modelFix = true;
@@ -242,7 +380,8 @@ for k = 1:numel(issueInputs)
         if isempty(strtrim(char(getStr(issue, 'status', ''))))
             issue.status = 'open';
         end
-        issue = validateIssue(issue, true);
+        issue = validateIssue(issue, true, ...
+            bma.blind.internal.rulesAtLeast(p, '0.16.0'));
         issue.found_round = numel(p.selfcheck.rounds) + 1;
         issue.created_at = bma.util.nowIso();
         issue.updated_at = issue.created_at;
@@ -302,13 +441,79 @@ info = struct('number', roundNo, 'issues_added', {added}, ...
 end
 
 % ===========================================================================
-function [p, info] = applyFreeze(workDir, p, params)
+function [p, info] = applyFreeze(workDir, runDir, p, params)
 modelsIn = bma.blind.internal.asStructList(getField(params, 'models', {}));
 if isempty(modelsIn)
     error('bma:blind:freeze_invalid', ...
         'freeze 需要 models 数组：[{name, spec_path, role:"primary"|"alternative"}]。');
 end
-models = hashModels(workDir, modelsIn);
+strictNew = bma.blind.internal.rulesAtLeast(p, '0.16.0');
+coupledIds = {};
+if strictNew
+% BL-1: every detected ambiguous phrase must be registered before freezing.
+missingAmb = asCellstr(getField(getField(getField(p, 'question', struct()), ...
+    'ambiguity_scan', struct()), 'missing_strict', {}));
+if ~isempty(missingAmb)
+    error('bma:blind:ambiguity_missing', ...
+        ['摘要含糊表述尚未登记：%s。先 bma_blind_check action:"goal" 补 ambiguities ' ...
+         '（每条 ≥2 候选解释 + 判别实验）。'], strjoin(missingAmb, ', '));
+end
+openHigh = {};
+ambEntries = bma.blind.internal.asStructList(getField(getField(p, 'question', struct()), ...
+    'ambiguities', {}));
+for k = 1:numel(ambEntries)
+    if strcmpi(char(getStr(ambEntries{k}, 'status', '')), 'open') && ...
+            strcmpi(char(getStr(ambEntries{k}, 'impact', '')), 'high')
+        openHigh{end + 1} = char(getStr(ambEntries{k}, 'id', '')); %#ok<AGROW>
+    end
+end
+if ~isempty(openHigh)
+    error('bma:blind:ambiguity_open', ...
+        '高影响含糊表述仍为 open：%s。先给出候选/判别实验或明确接受限制。', ...
+        strjoin(openHigh, ', '));
+end
+% BL-2: coupled species registry.
+missingCoupled = asCellstr(getField(getField(p, 'coupled_species', struct()), ...
+    'missing_strict', {}));
+if ~isempty(missingCoupled)
+    error('bma:blind:coupled_species_missing', ...
+        '耦合物种尚未登记：%s。先 bma_blind_check action:"coupled_species"。', ...
+        strjoin(missingCoupled, ', '));
+end
+coupledEntries = bma.blind.internal.asStructList(getField(getField(p, 'coupled_species', struct()), ...
+    'entries', {}));
+for k = 1:numel(coupledEntries)
+    coupledIds{end + 1} = char(getStr(coupledEntries{k}, 'id', '')); %#ok<AGROW>
+end
+% BL-3: equivalence classes.
+eqEntries = bma.blind.internal.asStructList(getField(p, 'equivalence', {}));
+minEq = 1;
+if isfield(p.options, 'min_equivalence_modules') && ~isempty(p.options.min_equivalence_modules)
+    minEq = double(p.options.min_equivalence_modules);
+end
+if numel(eqEntries) < minEq
+    error('bma:blind:equivalence_missing', ...
+        ['freeze 前至少需要 %d 个速率模块的等价类/简约性证明；' ...
+         '先 bma_blind_check action:"equivalence"（≥2 写法 + 等价误差 + ΔAICc）。'], minEq);
+end
+eqCheck = bma.blind.internal.validateEquivalence(eqEntries);
+if ~isempty(eqCheck.errors)
+    error('bma:blind:equivalence_invalid', ...
+        '已有等价类登记不合法：%s', strjoin(eqCheck.errors, '；'));
+end
+% BL-4: identifiability actions.
+ident = bma.blind.internal.identifiabilityStatus(runDir);
+if ~ident.exists
+    error('bma:blind:identifiability_missing', ...
+        ['缺少 artifacts/identifiability_actions.json：先运行 bma_model_identifiability ' ...
+         '并用 bma_blind_check action:"identifiability" 处置 open 动作。']);
+elseif ident.open > 0
+    error('bma:blind:identifiability_open', ...
+        '可辨识性仍有 %d/%d 个 open 动作；先 action:"identifiability" 折叠/报告/接受限制。', ...
+        ident.open, ident.total);
+end
+end
+models = hashModels(workDir, modelsIn, coupledIds);
 primaryCount = 0;
 primary = struct();
 for k = 1:numel(models)
@@ -341,7 +546,7 @@ end
 
 % ===========================================================================
 function [p, info] = applyStop(workDir, runDir, p, params)
-st = bma.blind.internal.evaluateStop(p);
+st = bma.blind.internal.evaluateStop(p, runDir);
 if ~st.can_stop
     error('bma:blind:stop_blocked', ...
         '停止判据未满足：%s', strjoin(st.reasons, '；'));
@@ -368,7 +573,7 @@ end
 % ===========================================================================
 function issue = mergeIssue(issue, in)
 fields = {'category', 'severity', 'title', 'detail', 'status', ...
-    'fix', 'fix_kind', 'reason', 'why_general', 'evidence', ...
+    'fix', 'fix_kind', 'reason', 'why_general', 'data_needed', 'evidence', ...
     'covers_references'};
 for k = 1:numel(fields)
     f = fields{k};
@@ -382,7 +587,10 @@ end
 end
 
 % ---------------------------------------------------------------------------
-function issue = validateIssue(issue, isNew)
+function issue = validateIssue(issue, isNew, requireDataNeeded)
+if nargin < 3
+    requireDataNeeded = false;
+end
 cats = {'evidence', 'coverage', 'units', 'structure', 'parameters', ...
     'identifiability', 'numerics', 'reproduction', 'reporting', 'other'};
 sevs = {'P0', 'P1', 'P2', 'P3'};
@@ -419,6 +627,7 @@ end
 issue.evidence = strtrim(char(getStr(issue, 'evidence', '')));
 issue.reason = strtrim(char(getStr(issue, 'reason', '')));
 issue.why_general = strtrim(char(getStr(issue, 'why_general', '')));
+issue.data_needed = strtrim(char(getStr(issue, 'data_needed', '')));
 issue.fix = strtrim(char(getStr(issue, 'fix', '')));
 issue.fix_kind = lower(strtrim(char(getStr(issue, 'fix_kind', ''))));
 if strcmp(status, 'fixed')
@@ -448,6 +657,11 @@ elseif strcmp(status, 'impossible')
         error('bma:blind:issue_invalid', ...
             'status=impossible 必须给 evidence（≥20 字符：尝试过什么、为什么失败）。');
     end
+    if requireDataNeeded && numel(issue.data_needed) < 20
+        error('bma:blind:issue_invalid', ...
+            ['status=impossible 必须给 data_needed（≥20 字符）：需要什么数据/实验才能解决；' ...
+             '报告模板要求“一般不可解 + 所需数据 + 已试过什么”。']);
+    end
 elseif strcmp(status, 'over_budget')
     if numel(issue.reason) < 80
         error('bma:blind:issue_invalid', ...
@@ -468,7 +682,10 @@ issue.covers_references = asCellstr(getField(issue, 'covers_references', {}));
 end
 
 % ---------------------------------------------------------------------------
-function models = hashModels(workDir, modelInputs)
+function models = hashModels(workDir, modelInputs, coupledIds)
+if nargin < 3
+    coupledIds = {};
+end
 models = {};
 for k = 1:numel(modelInputs)
     m = modelInputs{k};
@@ -489,7 +706,9 @@ for k = 1:numel(modelInputs)
     % file whose hash merely changed.
     try
         specObj = bma.util.readJson(absPath);
-        rep = bma.spec.validate(specObj, workDir);
+        rep = bma.spec.validate(specObj, workDir, ...
+            struct('blind_coupled_species', {coupledIds}, ...
+            'strict_coupled_pool', true, 'coupled_pool_ids', {coupledIds}));
     catch err
         error('bma:blind:model_invalid', '无法校验 spec %s：%s', absPath, err.message);
     end
@@ -554,7 +773,7 @@ end
 function issue = fillIssueDefaults(issue)
 defaults = struct('id', '', 'category', '', 'severity', '', 'title', '', ...
     'detail', '', 'status', 'open', 'fix', '', 'fix_kind', '', ...
-    'reason', '', 'why_general', '', 'evidence', '', ...
+    'reason', '', 'why_general', '', 'data_needed', '', 'evidence', '', ...
     'budget', struct('spent_s', 0, 'limit_s', 0), ...
     'covers_references', {{}}, 'found_round', 0, 'closed_round', 0, ...
     'created_at', '', 'updated_at', '');
@@ -638,7 +857,10 @@ end
 end
 
 % ===========================================================================
-function r = buildResult(workDir, runDir, p, st, action, roundInfo, freezeInfo, goalInfo, refsInfo)
+function r = buildResult(workDir, runDir, p, st, action, roundInfo, freezeInfo, goalInfo, refsInfo, specialInfo)
+if nargin < 10
+    specialInfo = struct();
+end
 cov = bma.blind.internal.computeCoverage(p.references);
 question = '';
 objective = '';
@@ -667,6 +889,25 @@ r.rounds_completed = st.rounds;
 r.min_rounds = st.min_rounds;
 r.issues = st.issues;
 r.model = st.model;
+r.ambiguities = struct('detected', st.ambiguities.detected, ...
+    'missing', {st.ambiguities.missing}, 'open_high', {st.ambiguities.open_high}, ...
+    'missing_advisory', {st.ambiguities.missing_advisory}, ...
+    'registered', numel(bma.blind.internal.asStructList( ...
+    getField(getField(p, 'question', struct()), 'ambiguities', {}))));
+r.coupled_species = struct('missing', {st.coupled_species.missing}, ...
+    'missing_advisory', {st.coupled_species.missing_advisory}, ...
+    'entries', st.coupled_species.entries, ...
+    'detected', numel(getField(getField(p, 'coupled_species', struct()), ...
+    'detected', {})));
+r.equivalence = struct('modules', st.equivalence.modules, ...
+    'min_modules', st.equivalence.min_modules);
+eqMods = {};
+eqEntries = bma.blind.internal.asStructList(getField(p, 'equivalence', {}));
+for k = 1:numel(eqEntries)
+    eqMods{end + 1} = char(getStr(eqEntries{k}, 'module', '')); %#ok<AGROW>
+end
+r.equivalence.module_ids = eqMods;
+r.identifiability = st.identifiability;
 r.can_stop = logical(st.can_stop);
 r.stop_reasons = st.reasons;
 r.stop = struct('met', logical(getBool(p.selfcheck.stop, 'met', false)), ...
@@ -683,6 +924,12 @@ switch action
         r.goal = goalInfo;
     case 'references'
         r.references_added = refsInfo;
+    case 'coupled_species'
+        r.coupled_species_result = specialInfo;
+    case 'equivalence'
+        r.equivalence_result = specialInfo;
+    case 'identifiability'
+        r.identifiability_result = specialInfo;
     case 'stop'
         r.stop_result = roundInfo;
 end
@@ -710,6 +957,26 @@ end
 if st.issues.open > 0
     steps{end + 1} = sprintf('修补未封闭问题 %s，再用 action:"round" 记录', ...
         strjoin(st.issues.open_ids, ', '));
+    return
+end
+if ~isempty(st.ambiguities.missing) || ~isempty(st.ambiguities.open_high)
+    steps{end + 1} = 'action:"goal" 补 ambiguities（摘要含糊表述的候选解释/判别实验）';
+    return
+end
+if ~isempty(st.coupled_species.missing)
+    steps{end + 1} = 'action:"coupled_species" 登记 AMP/PCr/Pi/ΔG 等耦合物种定义';
+    return
+end
+if st.equivalence.modules < st.equivalence.min_modules
+    steps{end + 1} = 'action:"equivalence" 提交速率模块的 ≥2 等价写法 + ΔAICc 简约性';
+    return
+end
+if ~st.identifiability.exists
+    steps{end + 1} = '运行 bma_model_identifiability 生成 artifacts/identifiability_actions.json';
+    return
+end
+if st.identifiability.open > 0
+    steps{end + 1} = 'action:"identifiability" 处置 open 动作（折叠/报告组合量/接受限制）';
     return
 end
 if ~st.model.frozen

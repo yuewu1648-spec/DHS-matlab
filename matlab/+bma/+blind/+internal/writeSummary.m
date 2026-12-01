@@ -50,6 +50,87 @@ if cov.read < cov.total
     lines{end + 1} = ['- 未完成核验：' strjoin(cov.blocking_ids, ', ')];
 end
 lines{end + 1} = '';
+lines{end + 1} = '## 摘要含糊表述（BL-1）';
+lines{end + 1} = '';
+amb = bma.blind.internal.asStructList(getField(q, 'ambiguities', {}));
+if isempty(amb)
+    lines{end + 1} = '- 未登记（若摘要检测到含糊表述，stop 会被阻塞）';
+else
+    lines{end + 1} = '| id | 摘要原句 | 候选数 | 选定 | 影响 | 状态 | 判别实验/理由 |';
+    lines{end + 1} = '|---|---|---|---|---|---|---|';
+    for k = 1:numel(amb)
+        a = amb{k};
+        cands = bma.blind.internal.asStructList(getField(a, 'candidates', {}));
+        disc = '';
+        chosen = char(getStr(a, 'chosen', ''));
+        for c = 1:numel(cands)
+            if strcmp(char(getStr(cands{c}, 'id', '')), chosen)
+                disc = char(getStr(cands{c}, 'discriminating_experiment', ''));
+                break
+            end
+        end
+        if isempty(disc)
+            disc = char(getStr(a, 'choice_reason', getStr(a, 'open_reason', '')));
+        end
+        lines{end + 1} = sprintf('| %s | %s | %d | %s | %s | %s | %s |', ...
+            tableCell(getStr(a, 'id', '')), tableCell(getStr(a, 'abstract_quote', '')), ...
+            numel(cands), tableCell(chosen), tableCell(getStr(a, 'impact', '')), ...
+            tableCell(getStr(a, 'status', '')), tableCell(disc));
+    end
+end
+lines{end + 1} = '';
+lines{end + 1} = '## 代数耦合物种（BL-2）';
+lines{end + 1} = '';
+cs = getField(p, 'coupled_species', struct());
+csEntries = bma.blind.internal.asStructList(getField(cs, 'entries', {}));
+if isempty(csEntries)
+    lines{end + 1} = '- 未登记（若摘要/问题提到 AMP/PCr/Pi/ΔG 等池，stop 会被阻塞）';
+else
+    lines{end + 1} = '| id | 定义 | 单位 | 依据 | 可辨识范围 |';
+    lines{end + 1} = '|---|---|---|---|---|';
+    for k = 1:numel(csEntries)
+        e = csEntries{k};
+        lines{end + 1} = sprintf('| %s | %s | %s | %s | %s |', ...
+            tableCell(getStr(e, 'id', '')), tableCell(getStr(e, 'definition', '')), ...
+            tableCell(getStr(e, 'unit', '')), tableCell(getStr(e, 'basis', '')), ...
+            tableCell(getStr(e, 'identifiability_scope', '')));
+    end
+end
+lines{end + 1} = '';
+lines{end + 1} = '## 速率等价类与简约性（BL-3）';
+lines{end + 1} = '';
+eq = bma.blind.internal.asStructList(getField(p, 'equivalence', {}));
+if isempty(eq)
+    lines{end + 1} = '- 未登记（freeze/stop 会被阻塞）';
+else
+    lines{end + 1} = '| 模块 | 写法数 | 等价误差 | 选中 | ΔAICc | 参数数 | 理由 |';
+    lines{end + 1} = '|---|---|---|---|---|---|---|';
+    for k = 1:numel(eq)
+        e = eq{k};
+        variants = bma.blind.internal.asStructList(getField(e, 'variants', {}));
+        np = '';
+        for v = 1:numel(variants)
+            if strcmp(char(getStr(variants{v}, 'id', '')), char(getStr(e, 'selected', '')))
+                np = sprintf('%d', double(getNum(variants{v}, 'parameters', 0)));
+            end
+        end
+        lines{end + 1} = sprintf('| %s | %d | %s | %s | %s | %s | %s |', ...
+            tableCell(getStr(e, 'module', '')), numel(variants), ...
+            tableCell(fmtNum(getField(getField(e, 'equivalence', struct()), 'max_rel_error', 0))), ...
+            tableCell(getStr(e, 'selected', '')), ...
+            tableCell(fmtNum(getNum(e, 'delta_aicc', 0))), ...
+            tableCell(np), tableCell(getStr(e, 'choice_reason', '')));
+    end
+end
+lines{end + 1} = '';
+lines{end + 1} = '## 可辨识性 → 动作（BL-4）';
+lines{end + 1} = '';
+ident = getField(p, 'identifiability', struct());
+lines{end + 1} = sprintf('- 清单：%s；open %d / total %d（%s）', ...
+    char(getStr(ident, 'actions_path', '未生成')), ...
+    double(getNum(ident, 'open', 0)), double(getNum(ident, 'total', 0)), ...
+    char(getStr(ident, 'status', 'missing')));
+lines{end + 1} = '';
 lines{end + 1} = '## 自检轮次';
 lines{end + 1} = '';
 rounds = bma.blind.internal.asStructList(p.selfcheck.rounds);
@@ -88,6 +169,10 @@ else
             why = [char(getStr(it, 'fix', '')) '（' char(getStr(it, 'fix_kind', '')) '）'];
         elseif strcmp(status, 'impossible')
             why = ['一般不可解：' char(getStr(it, 'reason', ''))];
+            dataNeeded = char(getStr(it, 'data_needed', ''));
+            if ~isempty(dataNeeded)
+                why = [why '；所需数据：' dataNeeded];
+            end
         elseif strcmp(status, 'over_budget')
             why = ['超预算：' char(getStr(it, 'reason', ''))];
         end
@@ -114,6 +199,18 @@ end
 % ---------------------------------------------------------------------------
 function s = mdOneLine(s)
 s = regexprep(char(s), '\s+', ' ');
+end
+
+function s = fmtNum(v)
+if isnumeric(v) && isscalar(v) && isfinite(v)
+    if v ~= 0 && abs(v) < 1e-3
+        s = sprintf('%.2e', v);
+    else
+        s = sprintf('%.6g', v);
+    end
+else
+    s = char(string(v));
+end
 end
 
 function s = tableCell(v)

@@ -14,7 +14,7 @@ end
 if isfield(mOrSpec, 'schema_version') && isempty(mOrSpec.schema_version) == false ...
         && strcmp(char(mOrSpec.schema_version), 'bma.modelSpec.v1')
     spec = mOrSpec;
-    if exist('bma.model.build', 'file') ~= 2
+    if isempty(which('bma.model.build'))
         error('bma:fit:coreMissing', ...
             '收到模型规格但 core 模块 bma.model.build 尚不可用；请先实现 core 或直接传入 build 结果。');
     end
