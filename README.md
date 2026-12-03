@@ -8,7 +8,7 @@ BioModel-MATLAB 是一个面向生物系统建模的端到端 agent：读取给�
 - **不是黑箱拟合**：证据逐字可核验、模型可证伪、失败可审计；质量门不过不静默跳过。
 - **长任务可恢复**：control + heavy worker 双进程、协作 / 硬取消、批量并行、`pybma` 断点续跑与内容寻址复用。
 
-**交付形态**：DeepSeek Harness (DSH) agent preset「MATLAB 生物系统建模」+ 独立 MATLAB 工程 + Python 编排层。MATLAB 负责全部科学计算（R2024a），DSH 负责对话编排与大模型推理，两者通过**文件式 JSON-RPC**（无网络端口）连接。本项目为独立实现，不依赖本地其他 non-MATLAB agent。
+**交付形态**：DeepSeek Harness (DSH) agent preset「MATLAB 生物系统建模」+ 独立 MATLAB 工程 + Python 编排层。MATLAB 负责全部科学计算（R2024a），DSH 负责对话编排与大模型推理，两者通过**文件式 JSON-RPC**（无网络端口）连接。
 
 [VERSION](VERSION) · [CHANGELOG](CHANGELOG.md) · [工具参考](docs/TOOL_REFERENCE.md) · [安装与排障](docs/USAGE.md) · [MIT License](LICENSE)
 
