@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-bio-matlab",
-  "version": "0.23.0",
+  "version": "1.0.0",
   "private": true,
   "description": "MATLAB-backed autonomous biological systems modeling: bma_* tools (including BLIND-LIT abstract-only literature modeling) and the MATLAB 生物系统建模 agent preset for DeepSeek Harness.",
   "type": "module",

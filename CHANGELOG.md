@@ -4,6 +4,32 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.0.0] - 2026-12-03
+
+**pybma 编排层达到总目标（`docs/ORCHESTRATION_GOAL.md` 七条验收全部达成）。**
+
+### Added
+- **内容寻址复用（L4）**：`pybma/cache.py`。
+  - 指纹 `pybma.fp.v1` = `sha256(method, 物化 params, agent_version, 上游指纹)`；
+  - `params` 中的文件路径**按内容哈希**；上游指纹进哈希 → 脏传播自动级联；
+  - 命中**验证产物**（记录并复核每个输出文件的 SHA-256），产物被删/改则视为未命中；
+  - `pybma run --reuse`（显式开启）、`--no-cache`、`pybma cache stats|clear`；
+  - 全部命中时**不启动 MATLAB**（连服务器都不 spawn）。
+- `pybma.dag.precheck` / `fingerprints`：纯计算的命中判定与指纹计算。
+
+### Fixed
+- `run_dag`：全部命中缓存后 `inflight` 为空被误判为"依赖无法满足"，导致后续任务被标 `SKIPPED`。
+  现在区分"本轮有进展"与"真的走不动"。
+
+### Verified（真机，`随机HH` 工作区）
+- 输入不变二次运行：**2/2 CACHED，0.12 s，0 个 MATLAB 进程**（省 7.19 s）；
+- 只改叶子参数 `I_app` 8→12：`spec` 命中、`sim` 重算；再跑一次全命中。
+
+### Notes
+- 默认**不**开启 `--reuse`（避免静默复用造成"结果没更新"的误解）；缓存默认写入，便于下次复用。
+- 无 `bma_*` 工具面变化，`bma.modelSpec.v1` 不变，MATLAB 代码零改动。
+- 单测 41 个（新增 fingerprint / 缓存验证 / 级联 / 全命中 4 组）。
+
 ## [0.23.0] - 2026-12-03
 
 ### Added

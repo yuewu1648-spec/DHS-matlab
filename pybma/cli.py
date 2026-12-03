@@ -233,8 +233,27 @@ def _execute(tasks: list[Task], n: int, args, journal: Journal) -> list:
 
 
 def _execute_dag(tasks: list[Task], n: int, args, journal: Journal) -> list:
-    """按依赖执行（DAG）：上游失败则下游 SKIPPED。"""
-    from .dag import run_dag
+    """按依赖执行（DAG）：上游失败则下游 SKIPPED；可选内容寻址复用。"""
+    from .cache import TaskCache
+    from .dag import precheck, run_dag
+    from .tasks import TaskResult
+
+    reuse = bool(getattr(args, "reuse", False))
+    cache = None if getattr(args, "no_cache", False) else TaskCache(args.work_root)
+
+    # 全部命中：连 MATLAB 都不启动
+    if reuse and cache is not None:
+        hits = precheck(tasks, cache, base_dir=str(args.work_dir or ""))
+        if len(hits) == len(tasks):
+            results = [
+                TaskResult(ok=True, task=t, state="CACHED", elapsed_ms=0.0, wall_ms=0.0, attempts=0,
+                           result={"cached": True})
+                for t in tasks
+            ]
+            for r in results:
+                _record(journal, r)
+            print(f"[reuse] {len(tasks)}/{len(tasks)} 个任务命中缓存，未启动 MATLAB", file=sys.stderr)
+            return results
 
     pool = MatlabPool(
         Path(args.work_root).resolve(),
@@ -246,7 +265,17 @@ def _execute_dag(tasks: list[Task], n: int, args, journal: Journal) -> list:
     try:
         pool.warmup()
         model = CostModel.from_jsonl([journal.path])
-        return run_dag(pool, tasks, model=model, max_workers=n, on_result=lambda r: _record(journal, r))
+        return run_dag(
+            pool,
+            tasks,
+            model=model,
+            max_workers=n,
+            on_result=lambda r: _record(journal, r),
+            cache=cache,
+            reuse=reuse,
+            work_dir=str(args.work_dir or ""),
+            base_dir=str(args.work_dir or ""),
+        )
     finally:
         pool.close(stop_servers=args.stop_after)
 
@@ -380,6 +409,17 @@ def cmd_plan(args) -> int:
     return 0
 
 
+def cmd_cache(args) -> int:
+    from .cache import TaskCache
+
+    cache = TaskCache(args.work_root)
+    if args.action == "clear":
+        _dump({"ok": True, "cleared": cache.clear(), "cache_dir": str(cache.root)})
+        return 0
+    _dump({"ok": True, **cache.stats()})
+    return 0
+
+
 def cmd_reap(args) -> int:
     """回收 work_root 下所有残留服务器（按 state.json 里的 pid）。
 
@@ -504,6 +544,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-workers", type=int, default=4, help="--auto-n 的上限")
     r.add_argument("--digest", default="", help="写运行摘要 JSON + 同名 .md")
     r.add_argument("--dag", action="store_true", help="按 depends_on 做依赖调度（上游失败则下游跳过）")
+    r.add_argument("--reuse", action="store_true", help="内容寻址复用：指纹命中且产物有效则不调用 MATLAB")
+    r.add_argument("--no-cache", action="store_true", help="不读写缓存（默认会写入，便于下次复用）")
     r.add_argument("--journal", default="", help="台账路径（默认 <work-root>/.pybma-journal.jsonl）")
     r.set_defaults(func=cmd_run)
 
@@ -522,6 +564,11 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--work-dir", default="")
     rep.add_argument("--out", default="")
     rep.set_defaults(func=cmd_report)
+
+    ch = sp.add_parser("cache", help="查看/清理内容寻址缓存")
+    ch.add_argument("action", choices=["stats", "clear"])
+    ch.add_argument("--work-root", required=True)
+    ch.set_defaults(func=cmd_cache)
 
     pl = sp.add_parser("plan", help="按内存或按任务清单推荐并发度/派发顺序")
     pl.add_argument("--reserve", type=float, default=4.0, help="为系统预留的 GB")

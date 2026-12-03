@@ -99,6 +99,14 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
 
+## 1.0.0（编排层达成总目标：内容寻址复用）
+
+- 总目标与七条验收见 `docs/ORCHESTRATION_GOAL.md`；本版补齐最后一条（A5/A6）。
+- `pybma/cache.py`：指纹 = `sha256(method, 物化 params, agent_version, 上游指纹)`；文件按内容哈希；
+  上游指纹进哈希 → 脏传播自动级联；命中验证产物 SHA-256。
+- 实测：输入不变二次运行 **2/2 CACHED、0.12 s、0 个 MATLAB 进程**；只改叶子参数则上游命中、下游重算。
+- `run --reuse` 需显式开启；`pybma cache stats|clear` 查看/清理。
+
 ## 0.23.0（依赖调度：上游失败，下游不跑）
 
 - 任务清单支持 `depends_on`；`pybma/dag.py` 做就绪即派发 + 失败传播。

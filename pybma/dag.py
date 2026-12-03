@@ -19,6 +19,7 @@ from __future__ import annotations
 import concurrent.futures as cf
 from typing import Any
 
+from .cache import TaskCache, extract_outputs, task_fingerprint
 from .schedule import CostModel, params_key
 from .tasks import TaskResult
 
@@ -79,6 +80,26 @@ def topo_order(tasks: list[Any]) -> list[Any]:
     return ordered
 
 
+def fingerprints(tasks: list[Any], base_dir: str | None = None, version: str | None = None) -> dict[str, str]:
+    """按拓扑序算每个任务的输入指纹（含上游指纹 → 脏传播自动级联）。"""
+    fp: dict[str, str] = {}
+    for t in topo_order(tasks):
+        upstream = {d: fp[d] for d in (getattr(t, "depends_on", []) or []) if d in fp}
+        fp[t.label()] = task_fingerprint(t.method, t.params, upstream, version, base_dir)
+    return fp
+
+
+def precheck(tasks: list[Any], cache: TaskCache, base_dir: str | None = None) -> dict[str, dict]:
+    """返回 ``name → 命中条目``（未命中的不出现在结果里）。纯计算，不执行。"""
+    fps = fingerprints(tasks, base_dir)
+    hits: dict[str, dict] = {}
+    for name, fp in fps.items():
+        entry = cache.get(fp)
+        if entry:
+            hits[name] = entry
+    return hits
+
+
 def _skipped(task: Any, reason: str, upstream: list[str] | None = None) -> TaskResult:
     return TaskResult(
         ok=False,
@@ -99,11 +120,20 @@ def run_dag(
     model: CostModel | None = None,
     max_workers: int | None = None,
     on_result=None,
+    cache: TaskCache | None = None,
+    reuse: bool = False,
+    work_dir: str | None = None,
+    base_dir: str | None = None,
 ) -> list[TaskResult]:
-    """按依赖执行；上游失败 → 下游 SKIPPED（不执行）。返回按完成顺序的结果。"""
+    """按依赖执行；上游失败 → 下游 SKIPPED（不执行）。返回按完成顺序的结果。
+
+    ``reuse=True`` 且给了 ``cache`` 时：指纹命中且产物验证通过的任务直接返回
+    ``state="CACHED"``，**不提交给 MATLAB**。
+    """
     validate(tasks)
     model = model or CostModel()
     n = max_workers or len(pool)
+    fps = fingerprints(tasks, base_dir) if cache is not None else {}
     pending = list(tasks)
     inflight: dict[cf.Future, Any] = {}
     results: dict[str, TaskResult] = {}
@@ -113,6 +143,7 @@ def run_dag(
         return model.predict(task.method, params_key(getattr(task, "params", {})))[0]
 
     while pending or inflight:
+        progressed = False
         # 1) 失败传播：任一依赖失败/跳过 → 本任务跳过
         changed = True
         while changed:
@@ -138,10 +169,36 @@ def run_dag(
         while ready and len(inflight) < n:
             t = ready.pop(0)
             pending.remove(t)
+            if reuse and cache is not None and fps.get(t.label()):
+                entry = cache.get(fps[t.label()])
+                if entry:
+                    res = TaskResult(
+                        ok=True,
+                        task=t,
+                        state="CACHED",
+                        elapsed_ms=0.0,
+                        wall_ms=0.0,
+                        attempts=0,
+                        result={
+                            "cached": True,
+                            "fingerprint": fps[t.label()],
+                            "origin_elapsed_ms": entry.get("elapsed_ms"),
+                        },
+                    )
+                    results[t.label()] = res
+                    finished.append(res)
+                    if on_result:
+                        on_result(res)
+                    progressed = True
+                    continue
             inflight[pool.submit_task(t)] = t
+            progressed = True
 
         if not inflight:
-            # 没有能跑的也没有在跑的：剩下的依赖永远不满足（理论上 validate 已挡掉）
+            # 本轮可能只是"命中缓存"（没有真实调用）；有进展就回到外层重算就绪集，
+            # 否则才是真的走不动（依赖永远无法满足）。
+            if progressed:
+                continue
             for t in pending:
                 res = _skipped(t, "依赖无法满足")
                 results[t.label()] = res
@@ -151,6 +208,7 @@ def run_dag(
             break
 
         done, _ = cf.wait(list(inflight), return_when=cf.FIRST_COMPLETED)
+        progressed = True
         for fut in done:
             task = inflight.pop(fut)
             try:
@@ -162,6 +220,16 @@ def run_dag(
             finished.append(res)
             if on_result:
                 on_result(res)
+            if res.ok and cache is not None and task.label() in fps:
+                cache.put(
+                    fps[task.label()],
+                    {
+                        "method": task.method,
+                        "name": task.label(),
+                        "elapsed_ms": round(float(res.elapsed_ms or 0.0), 1),
+                        "outputs": extract_outputs(res.result, work_dir),
+                    },
+                )
 
     return finished
 
