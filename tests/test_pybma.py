@@ -284,5 +284,117 @@ class TestPool(unittest.TestCase):
         self.assertEqual(sorted(used), [0, 0, 1, 1, 2, 2])
 
 
+class TestArtifacts(unittest.TestCase):
+    """产物索引：只读文件，不启动 MATLAB。"""
+
+    def setUp(self) -> None:
+        self.root = ROOT / ".tmp-tests" / f"art-{os.getpid()}-{id(self)}"
+        self.run = self.root / ".bma" / "runs" / "r-test"
+        for d in ("models/m1", "fits/f1", "fits/s1", "artifacts", "figures", "data", "report"):
+            (self.run / d).mkdir(parents=True, exist_ok=True)
+        (self.run / "run.json").write_text(
+            json.dumps({"run_id": "r-test", "agent_version": "0.18.3",
+                        "created_at": "2026-12-01T00:00:00+08:00"}),
+            encoding="utf-8",
+        )
+        (self.run / "models" / "m1" / "spec.json").write_text(
+            json.dumps({"name": "m1", "title": "测试模型", "kind": "ode",
+                        "variables": [{"id": "x"}, {"id": "y"}],
+                        "parameters": [{"id": "k"}]}),
+            encoding="utf-8",
+        )
+        (self.run / "fits" / "f1" / "fit.json").write_text(
+            json.dumps({"fit_id": "f1", "metrics": {"r2": 0.99, "rmse": 0.1},
+                        "params": [{"id": "k"}]}),
+            encoding="utf-8",
+        )
+        (self.run / "fits" / "s1" / "sensitivity.csv").write_text("param,index\nk,0.5\n", encoding="utf-8")
+        (self.run / "artifacts" / "a.json").write_text("{}", encoding="utf-8")
+        (self.run / "figures" / "f.png").write_bytes(b"\x89PNG")
+        (self.run / "report" / "report.html").write_text("<html></html>", encoding="utf-8")
+
+    def test_scan_models_fits_sensitivity(self) -> None:
+        from pybma.artifacts import scan_run
+
+        idx = scan_run(self.run)
+        self.assertEqual(idx.run_id, "r-test")
+        self.assertEqual(len(idx.models), 1)
+        self.assertEqual(idx.models[0]["n_states"], 2)
+        self.assertEqual(idx.models[0]["n_params"], 1)
+        self.assertEqual(idx.fits[0]["r2"], 0.99)
+        self.assertEqual(len(idx.sensitivities), 1, "sensitivity.csv 不应被当作参数拟合")
+        self.assertEqual(idx.counts.get("figure"), 1)
+        self.assertIsNotNone(idx.models[0]["spec_sha256"], "默认应计算 sha256")
+
+    def test_digest_and_sqlite(self) -> None:
+        from pybma.artifacts import digest, scan_run, write_sqlite
+
+        idx = scan_run(self.run)
+        d = digest(idx)
+        self.assertEqual(d["run_id"], "r-test")
+        self.assertIn("report/report.html", d["report"])
+        self.assertEqual(d["n_artifacts"], 1)
+
+        import sqlite3
+
+        db = self.root / "index.sqlite"
+        info = write_sqlite([idx], db)
+        self.assertEqual(info["runs"], 1)
+        conn = sqlite3.connect(db)
+        try:
+            self.assertEqual(conn.execute("select name, n_states from models").fetchall(), [("m1", 2)])
+            self.assertEqual(conn.execute("select fit_id, r2 from fits").fetchall(), [("f1", 0.99)])
+        finally:
+            conn.close()
+
+    def test_list_runs_without_matlab(self) -> None:
+        from pybma.artifacts import list_runs
+
+        rows = list_runs(self.root)
+        self.assertEqual([r["run_id"] for r in rows], ["r-test"])
+        self.assertEqual(rows[0]["models"], ["m1"])
+        self.assertTrue(rows[0]["report"])
+
+
+class TestRunDirParam(unittest.TestCase):
+    """dispatch 读 params.run_dir（server/dispatch.m:ensureRun），不是请求信封。"""
+
+    def test_run_dir_goes_into_params(self) -> None:
+        work = ROOT / ".tmp-tests" / f"rundir-{os.getpid()}-{id(self)}"
+        work.mkdir(parents=True, exist_ok=True)
+        srv = server_root(work, "server")
+        ensure_layout(srv)
+        dummy = DummyProcess()
+        try:
+            atomic_write_json(
+                srv / "state.json",
+                {"pid": dummy.pid, "token": TOKEN, "running": True, "work_dir": str(work)},
+            )
+            client = MatlabClient(work, project_root=ROOT, call_timeout_s=5.0)
+            client.token = TOKEN
+            server = FakeServer(srv, TOKEN)
+            server.start()
+            captured = {}
+            orig = atomic_write_json
+
+            def spy(path, obj):
+                if "inbox" in str(path):
+                    captured.update(obj)
+                return orig(path, obj)
+
+            import pybma.client as client_mod
+
+            client_mod.atomic_write_json = spy
+            try:
+                client.call("model.simulate", {}, run_dir=".bma/runs/abc")
+            finally:
+                client_mod.atomic_write_json = orig
+                server.stop()
+                dummy.kill()
+            self.assertEqual(captured["params"].get("run_dir"), ".bma/runs/abc")
+        finally:
+            dummy.kill()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,4 +1,4 @@
-# Runtime artifacts (root-level run outputs only)
+﻿# Runtime artifacts (root-level run outputs only)
 /.bma/
 /.tmp/
 /.qa/
@@ -22,9 +22,7 @@ slprj/
 *.slxc
 
 # pybma prototype (runtime workspaces)
-/.pybma-w*/
-/.pybma-bench/
-/.pybma-run/
+/.pybma-*/
 /tests/.tmp-tests/
 /.tmp-tests/
 __pycache__/

@@ -1,4 +1,4 @@
-﻿"""命令行入口：``python -m pybma <command>``。
+"""命令行入口：``python -m pybma <command>``。
 
     pybma doctor  --work-dir W            启动并体检一台服务器
     pybma call    METHOD --params '{".."}' 直接发一次 RPC
@@ -16,10 +16,12 @@ import time
 from pathlib import Path
 
 from . import __version__
+from .artifacts import digest, list_runs, scan_run, write_sqlite
 from .client import MatlabClient
 from .errors import BmaError
 from .pool import MatlabPool
 from .tasks import Task, run_task, summarize
+from .telemetry import EventLog
 
 
 def _setup_stdout() -> None:
@@ -202,6 +204,42 @@ def _cycle(items, n):
 
 
 # --------------------------------------------------------------------------
+# 纯文件系统命令：不启动 MATLAB
+# --------------------------------------------------------------------------
+def cmd_runs(args) -> int:
+    rows = list_runs(args.work_dir)
+    _dump({"ok": True, "n": len(rows), "runs": rows})
+    return 0
+
+
+def cmd_digest(args) -> int:
+    idx = scan_run(args.run_dir, hash_files=not args.no_hash)
+    out = {"ok": True, "digest": digest(idx)}
+    if args.db:
+        out["db"] = write_sqlite([idx], args.db)
+    _dump(out)
+    return 0
+
+
+def cmd_index(args) -> int:
+    work = Path(args.work_dir).resolve()
+    root = work / ".bma" / "runs"
+    if not root.is_dir():
+        _dump({"ok": False, "error": f"没有 run 目录：{root}"})
+        return 2
+    runs = [scan_run(p, hash_files=not args.no_hash) for p in sorted(root.iterdir()) if p.is_dir()]
+    db = args.db or str(work / ".bma" / "index.sqlite")
+    _dump({"ok": True, **write_sqlite(runs, db), "runs": [r.run_id for r in runs]})
+    return 0
+
+
+def cmd_stats(args) -> int:
+    log = EventLog(args.events)
+    _dump({"ok": True, "events_path": str(log.path), **log.stats()})
+    return 0
+
+
+# --------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="pybma", description=f"pybma {__version__} — MATLAB 内核的 Python 编排层")
     p.add_argument("--version", action="version", version=__version__)
@@ -257,6 +295,27 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--work-root", default="./.pybma-run")
     r.add_argument("--stop-after", action="store_true")
     r.set_defaults(func=cmd_run)
+
+    # --- 纯文件系统命令（不需要 MATLAB） ---
+    rl = sp.add_parser("runs", help="列出 run（不启动 MATLAB）")
+    rl.add_argument("--work-dir", default=".")
+    rl.set_defaults(func=cmd_runs)
+
+    dg = sp.add_parser("digest", help="一页式 run 摘要 + 可选写 SQLite")
+    dg.add_argument("--run-dir", required=True)
+    dg.add_argument("--db", default=None)
+    dg.add_argument("--no-hash", action="store_true", help="跳过 SHA-256（大目录更快）")
+    dg.set_defaults(func=cmd_digest)
+
+    ix = sp.add_parser("index", help="索引 work_dir 下所有 run 到 SQLite")
+    ix.add_argument("--work-dir", required=True)
+    ix.add_argument("--db", default=None)
+    ix.add_argument("--no-hash", action="store_true")
+    ix.set_defaults(func=cmd_index)
+
+    st = sp.add_parser("stats", help="读取 JSONL 遥测统计")
+    st.add_argument("--events", required=True)
+    st.set_defaults(func=cmd_stats)
     return p
 
 

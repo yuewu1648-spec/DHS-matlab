@@ -71,18 +71,44 @@ python -m unittest discover -s tests -v                 # 10 个用例，不需�
 | 文件 | 职责 |
 |---|---|
 | `protocol.py` | 路径、原子写、PID 判活（ctypes）、杀进程树 |
-| `client.py` | 单工作区客户端：spawn / attach / call / cancel / stop |
+| `client.py` | 单工作区客户端：spawn / attach / call / cancel / stop；可选 JSONL 遥测 |
 | `pool.py` | N 工作区并发池、轮转调度、`map` / `map_settled` |
 | `tasks.py` | 任务状态机、重试与预算降级、汇总统计 |
-| `cli.py` | doctor / call / health / stop / bench / run |
+| `artifacts.py` | run 目录索引：扫描 / 摘要 / SQLite（**不启动 MATLAB**） |
+| `telemetry.py` | 每任务一行 JSONL：`call.ok` / `call.error` / `call.timeout` |
+| `cli.py` | doctor / call / health / stop / bench / run / runs / digest / index / stats |
+
+## 真实工作区验证：随机HH（Fox 1997 随机 Hodgkin-Huxley）
+
+工作区 `E:\matlab建模\随机HH`（0.18.3 产出，2 个 run、2 个模型、85 个产物）：
+
+| 操作 | 结果 |
+|---|---|
+| `pybma doctor`（冷启动 + ping + info） | **12.8 s** |
+| `pybma call run.list` | 43 ms，识别 2 个 run |
+| `pybma call model.simulate`（HH，50 ms，5001 点，6 输出） | **6.2 s**，写 CSV + PNG |
+| `pybma call run.info` | 9 ms |
+| `pybma runs`（**不启动 MATLAB**） | **0.25 s**，4 个 run 的模型/报告/体积摘要 |
+| `pybma digest`（85 个产物 + SHA-256 + SQLite） | **0.4 s** |
+
+索引出来的模型：`foxlu_channel_meanfield`（20 状态 / 12 参数）、`hh_det_fox1997`（4 状态 / 10 参数）；
+产物分布：figure 16、literature 15、artifact 13、model 8、data 4、report 20。
+
+### 两个真实踩到的坑（已修，写进代码注释）
+
+1. **Windows 参数文件必须是 UTF-8**：`Set-Content -Encoding ascii` 会把 `随机HH` 变成 `??`，
+   MATLAB 侧报 `BMA_READJSON: Cannot open JSON file`。CLI 现在用 `utf-8-sig` 读，兼容 PowerShell 的 BOM。
+2. **`run_dir` 必须放进 `params`**：`server/dispatch.m:ensureRun` 只看 `params.run_dir`，
+   请求信封里的 `run_dir` 不被使用——最初因此生成了一个"意料之外"的新 run。
+   `client.call(run_dir=...)` 现在同时写两处（信封为兼容 bridge 语义，params 为让 dispatch 生效），并有单测锁定。
 
 ## 路线图
 
-- **M0 客户端**（完成）：协议复刻 + CLI + 10 个单元测试（含假服务器与真子进程杀树）。
+- **M0 客户端**（完成）：协议复刻 + CLI + 单测（假服务器线程 + 真子进程杀树）。
 - **M1 并发池**（完成）：2.45× 实测。
-- **M2 报告/文献迁 Python**（未做）：`literature.ingest` 之外的 PDF 后处理、表格解析、报告模板；
-  **绘图保留在 MATLAB**。
-- **M3 可观测性**（未做）：每任务 JSONL 事件、队列指标、产物 SQLite 索引。
+- **M2 产物索引与遥测**（完成）：`artifacts.py` + `telemetry.py` + `runs/digest/index/stats`。
+- **M3 报告/文献迁 Python**（未做）：PDF 后处理、表格解析、报告模板；
+  **绘图保留在 MATLAB**（`exportFig`），Python 只做排版与索引。
 
 ## 已知限制
 
@@ -90,3 +116,4 @@ python -m unittest discover -s tests -v                 # 10 个用例，不需�
 - `taskkill` 仅 Windows；Linux 走 `os.kill` 分支（未实测）。
 - 未做 MATLAB 并发 license 检测；超内存前没有主动拒绝。
 - 未实现断点续跑（任务失败后需重放清单）。
+- 索引只记敏感性产物的路径与哈希，不解析其数值。

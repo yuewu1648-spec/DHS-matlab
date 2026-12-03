@@ -16,6 +16,7 @@ from typing import Any
 
 from . import PROTOCOL_SCHEMA
 from .errors import BmaError, BmaServerError, BmaTimeout
+from .telemetry import EventLog
 from .protocol import (
     atomic_write_json,
     ensure_layout,
@@ -49,6 +50,7 @@ class MatlabClient:
         call_timeout_s: float = 600.0,
         poll_s: float = 0.06,
         verbose: bool = False,
+        events_path: str | os.PathLike | None = None,
     ) -> None:
         self.work_dir = Path(work_dir).resolve()
         self.project_root = (
@@ -62,6 +64,7 @@ class MatlabClient:
         self.call_timeout_s = float(call_timeout_s)
         self.poll_s = float(poll_s)
         self.verbose = verbose
+        self.events = EventLog(events_path) if events_path else None
 
         self.srv = server_root(self.work_dir, server_subdir)
         self.token = secrets.token_hex(16)
@@ -208,12 +211,17 @@ class MatlabClient:
         st = self.state() or {}
         timeout = float(timeout_s if timeout_s is not None else self.call_timeout_s)
         rpc_id = f"r-{int(time.time() * 1000)}-{secrets.token_hex(4)}"
+        # dispatch 读的是 params.run_dir（server/dispatch.m:ensureRun）；
+        # 请求信封里的 run_dir 只为与 bridge 语义保持一致。
+        params = dict(params or {})
+        if run_dir and "run_dir" not in params:
+            params["run_dir"] = str(run_dir)
         request = {
             "schema": PROTOCOL_SCHEMA,
             "id": rpc_id,
             "token": self.token,
             "method": method,
-            "params": params or {},
+            "params": params,
             "work_dir": str(self.work_dir),
             "server_subdir": self.server_subdir,
             "timeout_s": int(max(1, round(timeout))),
@@ -233,12 +241,29 @@ class MatlabClient:
             if isinstance(resp, dict) and resp.get("id") == rpc_id:
                 remove_quietly(res_file)
                 if resp.get("ok"):
+                    if self.events:
+                        self.events.emit(
+                            "call.ok",
+                            method=method,
+                            work_dir=str(self.work_dir),
+                            rpc_id=rpc_id,
+                            elapsed_ms=resp.get("elapsed_ms"),
+                        )
                     return {
                         "result": resp.get("result"),
                         "elapsed_ms": resp.get("elapsed_ms"),
                         "rpc_id": rpc_id,
                     }
                 err = resp.get("error") or {}
+                if self.events:
+                    self.events.emit(
+                        "call.error",
+                        method=method,
+                        work_dir=str(self.work_dir),
+                        rpc_id=rpc_id,
+                        code=err.get("code"),
+                        elapsed_ms=resp.get("elapsed_ms"),
+                    )
                 raise BmaError(
                     str(err.get("code") or "BMA_ERROR"),
                     str(err.get("message") or "MATLAB 返回未知错误"),
@@ -257,6 +282,14 @@ class MatlabClient:
             time.sleep(self.poll_s)
 
         # 超时：杀进程树，不重试（与 bridge 语义一致）
+        if self.events:
+            self.events.emit(
+                "call.timeout",
+                method=method,
+                work_dir=str(self.work_dir),
+                rpc_id=rpc_id,
+                timeout_s=timeout,
+            )
         kill_tree(pid) if pid else None
         raise BmaTimeout(
             f"{method} 超过 {timeout:.0f}s 未返回；已终止服务器，下次调用会惰性重启。",
