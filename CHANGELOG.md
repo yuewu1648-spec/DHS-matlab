@@ -1,8 +1,14 @@
-﻿# Changelog
+# Changelog
 
 本文件记录 BioModel-MATLAB agent 的**对外可见变更**（工具面、模型规格 schema、preset 组成、MATLAB 后端行为）。
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
+
+## [1.4.1] - 2026-12-03
+
+### Changed
+- README 重新整理：概览/架构/快速开始/工具一览/能力/工作流/编排层/目录/质量/限制/文档；版本历史统一指向 CHANGELOG。
+- `MANIFEST.sha256` 纳入 `pybma/`（此前编排层源码未计入完整性清单）；清单从 395 → 411 个文件。
 
 ## [1.4.0] - 2026-12-03
 

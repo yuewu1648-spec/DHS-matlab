@@ -26,7 +26,7 @@ $excludeFiles = @('MANIFEST.sha256')
 
 $includeRoots = @(
     'VERSION', 'CHANGELOG.md', 'README.md', 'startup_bma.m',
-    'matlab', 'bridge', 'kb', 'spec', 'tests', 'scripts', 'docs'
+    'matlab', 'bridge', 'kb', 'spec', 'tests', 'scripts', 'docs', 'pybma'
 )
 
 $files = New-Object System.Collections.Generic.List[string]
