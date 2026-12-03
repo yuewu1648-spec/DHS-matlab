@@ -4,6 +4,36 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.3.0] - 2026-12-03
+
+**多核能力收口：批量仿真默认并行 + 编排层感知，避免多层超订。**
+
+### Changed
+- `bma_model_simulate_cases` 的 `options.parallel`：
+  - `auto`（默认）：`min(场景数, 8, 核数)`，保守，避免默认吃满内存；
+  - **显式数字**：按用户意图放行，只受场景数与核数约束（不再被 8 截断）；
+  - `off`：串行。
+- 返回的 `n_workers` 改为**实际池大小**（已有池不重建，之前会把 16 报成 16 但实际用 8）。
+
+### Added
+- `pybma plan --tasks` 输出新增 `inner_workers_max` / `suggested_processes` / `oversubscription_warning`：
+  任务内部已经并行时，自动给出"进程数上限"（核数 ÷ 内层 worker），避免 pybma 池 × parfor 叠加超订。
+- 工具描述与 `bio-modeling-workflow` 技能明确：**多场景一律用 `bma_model_simulate_cases`**，
+  不要循环调用 `bma_model_simulate` 做扫描。
+
+### Measured
+| 负载 | 串行 | 并行 | 加速 |
+|---|---|---|---|
+| 8 × goodwin（1.26 s/例） | 10,093 ms | 2,905 ms（8 worker，池热） | **3.5×** |
+| 24 × foxlu 20 状态（0.77 s/例） | 18,411 ms | 9,679 ms（8 worker，池热） | **1.9×** |
+
+小场景（<1 s）并行收益明显下降：调度与结果回传的开销占比上升；
+需要更高吞吐时用显式 `parallel=N` 或减少返回体积。
+
+### Notes
+- 冷池首次调用会多付 ~40 s（建 8 个 worker）；同会话后续调用复用。
+- 无 `bma_*` 工具名/必填参数变化。
+
 ## [1.2.0] - 2026-12-03
 
 **批量仿真并行：一次调用即可吃满多核。**

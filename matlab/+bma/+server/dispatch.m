@@ -766,13 +766,13 @@ if nW > 1
     try
         pool = gcp('nocreate');
         if isempty(pool)
-            parpool('Processes', nW);
+            pool = parpool('Processes', nW);
         end
         cst = parallel.pool.Constant(@() bma.model.build(spec));
         parfor k = 1:numel(cases)
             resRaw{k} = bma.model.simulate(cst.Value, caseOptsList{k});
         end
-        result.n_workers = nW;
+        result.n_workers = pool.NumWorkers;   % 报告实际池大小（已有池不重建）
     catch parErr
         result.parallel_note = sprintf('批量仿真回退串行：%s', parErr.message);
         for k = 1:numel(cases)
@@ -1201,7 +1201,7 @@ elseif ischar(mode) || (isstring(mode) && isscalar(mode))
         return
     end
     if strcmp(mstr, 'auto')
-        want = nCases;
+        want = min(nCases, 8);   % auto：保守上限 8，避免默认吃满内存
     else
         want = str2double(mstr);
         if isnan(want), want = nCases; end
@@ -1216,8 +1216,8 @@ if license('test', 'Distrib_Computing_Toolbox') ~= 1
     note = '未授权 Parallel Computing Toolbox：批量仿真串行执行。';
     return
 end
-% 上限 8：每个 worker 是独立 MATLAB 进程（约 0.4-0.6 GB），开满 24 个会挤爆内存。
-n = max(1, min([round(want), nCases, 8, feature('numcores')]));
+% auto 已经限到 8；显式数字则按用户意图放行（仅受核数与场景数约束）。
+n = max(1, min([round(want), nCases, feature('numcores')]));
 if n < 2
     n = 1;
 end

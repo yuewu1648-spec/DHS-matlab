@@ -106,6 +106,32 @@ class CostModel:
         }
 
 
+def inner_workers(params: dict | None) -> int:
+    """估计"一次调用内部"会用几个核（用于避免多层并行超订）。
+
+    - ``options.parallel = "off"`` 或无 → 1
+    - 数字 N → N
+    - ``auto`` + 有 ``cases`` → min(len(cases), 8)（内核默认上限 8）
+    - ``auto`` + 无 cases（拟合多起点）→ 4（受 early_stop_min_starts 限制）
+    """
+    opts = (params or {}).get("options") or {}
+    mode = opts.get("parallel")
+    if mode in (None, "", "off", "OFF", False):
+        return 1
+    if isinstance(mode, (int, float)) and not isinstance(mode, bool):
+        return max(1, int(mode))
+    if isinstance(mode, str):
+        low = mode.strip().lower()
+        if low == "off":
+            return 1
+        if low.isdigit():
+            return max(1, int(low))
+    cases = (params or {}).get("cases") or []
+    if cases:
+        return max(1, min(len(cases), 8))
+    return 4
+
+
 def lpt_order(tasks: list[Any], model: CostModel) -> list[Any]:
     """按预测耗时降序（LPT）。同耗时保持原相对顺序（稳定）。"""
     def cost(task: Any) -> float:
@@ -149,6 +175,14 @@ def plan_batch(tasks: list[Any], model: CostModel, n_max: int = 8) -> dict:
             }
         )
 
+    inners = [inner_workers(getattr(t, "params", {})) for t in tasks]
+    max_inner = max(inners) if inners else 1
+    try:
+        cores = os.cpu_count() or 1
+    except Exception:  # noqa: BLE001
+        cores = 1
+    suggested = max(1, min(int(n_max), cores // max_inner)) if max_inner > 1 else None
+
     best = min(rows, key=lambda r: (r["lpt_makespan_s"], r["n"]))
     # 边际收益：再加一个 worker 的改善不足 5% 就不值得多占 1.5–3 GB
     plateau = None
@@ -166,6 +200,13 @@ def plan_batch(tasks: list[Any], model: CostModel, n_max: int = 8) -> dict:
         "best_lpt_makespan_s": best["lpt_makespan_s"],
         "fifo_makespan_at_best_s": [r for r in rows if r["n"] == best["n"]][0]["fifo_makespan_s"],
         "plateau_n": plateau,
+        "inner_workers_max": max_inner,
+        "suggested_processes": suggested,
+        "oversubscription_warning": (
+            f"任务内部已并行（最多 {max_inner} 个 worker），"
+            f"进程数建议不超过 {suggested}（{cores} 核）"
+            if max_inner > 1 else None
+        ),
         "note": "预测基于历史台账；无历史时用默认 5 s，仅作排序参考，不代表实测加速。",
     }
 

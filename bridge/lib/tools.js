@@ -762,7 +762,7 @@ export const TOOL_SPECS = [
   {
     name: 'bma_model_simulate_cases',
     description:
-      'Simulate several scenarios of one model in a single MATLAB call, e.g. parameter sweeps or knockouts from the paper. cases_json is a JSON array of objects {name, time_overrides:{end,n}, initial_overrides:{...}, param_overrides:{...}}. Returns per-case summaries and a comparison figure path.',
+      'Simulate several scenarios of one model in a single MATLAB call, e.g. parameter sweeps or knockouts from the paper. cases_json is a JSON array of objects {name, time_overrides:{end,n}, initial_overrides:{...}, param_overrides:{...}}. Cases run in PARALLEL inside one MATLAB process by default (options.parallel = "auto" | "off" | N; auto caps at 8 workers, explicit N is honored up to core count). Prefer this over looping bma_model_simulate: one call uses multiple cores and avoids N extra MATLAB processes. Returns per-case summaries, n_workers, and a comparison figure path.',
     timeoutMs: 1_200_000,
     method: 'model.simulate_cases',
     parameters: {
