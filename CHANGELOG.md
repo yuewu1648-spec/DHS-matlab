@@ -4,6 +4,13 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.1.1] - 2026-12-03
+
+### Fixed
+- `bma.fit.estimate` 的并行池按**批大小**创建（`parpool('Processes', nWorkers)`），不再沿用
+  MATLAB 默认的 8 worker：实测 4 起点拟合时曾开出 8 个 worker，多占约 2–3 GB 内存。
+  已有池时不重建（沿用现有规模）。
+
 ## [1.1.0] - 2026-12-03
 
 **内核并行（MATLAB）：多起点批量化，结果逐位不变。**

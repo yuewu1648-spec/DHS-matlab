@@ -1,4 +1,4 @@
-function fr = estimate(mOrSpec, dataIn, opts)
+﻿function fr = estimate(mOrSpec, dataIn, opts)
 %ESTIMATE 非线性最小二乘参数估计（有界多起点 lsqnonlin，失败退 fmincon）。
 %   fr = bma.fit.estimate(m, data, opts)
 %
@@ -141,6 +141,19 @@ stoppedEarly = '';
 [nWorkers, parallelNote] = resolveWorkers(opts, nStarts, earlyStopMinStarts);
 if ~isempty(parallelNote)
     warnings{end+1} = parallelNote;
+end
+% 池大小对齐批大小：parfor 默认会开满（本机 8 个 worker），但我们一批只用 nWorkers 个，
+% 多出来的 worker 白占内存（每个 ~0.4–0.6 GB）。
+if nWorkers > 1
+    try
+        pool = gcp('nocreate');
+        if isempty(pool)
+            parpool('Processes', nWorkers);
+        end
+    catch poolErr
+        warnings{end+1} = sprintf('并行池不可用，多起点回退串行：%s', poolErr.message);
+        nWorkers = 1;
+    end
 end
 
 sDone = 0;
