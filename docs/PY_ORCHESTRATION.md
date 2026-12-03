@@ -193,6 +193,37 @@ pybma plan --tasks tasks.json --history .pybma-run/.pybma-journal.jsonl --n-max 
 pybma run  tasks.json --n 2 --adaptive
 ```
 
+## 冷启动：为什么不给"静态先验"，而是"先测再排"
+
+试过用静态特征（状态数 S、时间点 n、拟合参数数 P、multistart m）预测拟合耗时，结论是否定的。
+用 4 个真实样本检验：
+
+| 模型 | S | n_pts | P | m | 实测 |
+|---|---|---|---|---|---|
+| sir | 3 | 1601 | 2 | 3 | 4.2 s |
+| enzyme | 4 | 601 | 3 | 4 | 29.1 s |
+| enzyme-ms8 | 4 | 601 | 3 | 8 | 22.3 s |
+| goodwin | 3 | 1201 | 4 | 3 | **163.1 s** |
+
+两条反例：
+
+- sir 与 goodwin 的规模特征几乎一样（3 变量、1200–1600 点、3 起点），实测差 **39×**；
+- enzyme-ms8 起点数是 enzyme 的 2 倍，反而更快（22.3 vs 29.1 s）——单调性不成立。
+
+耗时由**优化器行为**决定（振荡/刚性导致步长塌缩、多起点收敛路径），不是模型规模。
+所以这里不发布"看起来很专业"的先验，而是提供两条务实路径：
+
+1. **`pybma calibrate`**：分层抽样（每个方法 1 个）跑一小批，把真实耗时写进台账；
+2. **`pybma run --auto-n`**：有历史时按预测的 plateau 点选 n；没历史时按可用内存给默认值，
+   并在 stderr 明确写"无历史，按内存给默认值"。实测两条路径：`n=3（历史 4 条，plateau=3）` vs
+   `n=2（无历史）`。
+
+```bash
+pybma calibrate tasks.json --work-root .pybma-run --sample 1 --n 2
+pybma plan      tasks.json --history .pybma-run/.pybma-journal.jsonl
+pybma run       tasks.json --work-root .pybma-run --auto-n --max-workers 4
+```
+
 ## 路线图
 
 - **M0 客户端**（完成）：协议复刻 + CLI + 单测（假服务器线程 + 真子进程杀树）。

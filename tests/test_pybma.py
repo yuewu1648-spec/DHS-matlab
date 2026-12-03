@@ -1,4 +1,4 @@
-"""pybma 单元测试（不需要 MATLAB）。
+﻿"""pybma 单元测试（不需要 MATLAB）。
 
 用两个假件把真代码路径跑通：
 
@@ -490,6 +490,62 @@ class TestSchedule(unittest.TestCase):
         self.assertAlmostEqual(out["table"][1]["lpt_makespan_s"], 163.0, places=1)
         self.assertEqual(out["best_n"], 2)
         self.assertEqual(out["plateau_n"], 2)
+
+
+class TestAutoN(unittest.TestCase):
+    def test_load_tasks_and_defaults(self) -> None:
+        from pybma.cli import _load_tasks
+
+        path = ROOT / ".tmp-tests" / f"tasks-{os.getpid()}-{id(self)}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps([
+                {"name": "a", "method": "m1", "params": {"x": 1}},
+                {"method": "m2"},
+            ]),
+            encoding="utf-8",
+        )
+        tasks = _load_tasks(str(path), default_timeout=42)
+        self.assertEqual(tasks[0].label(), "a")
+        self.assertEqual(tasks[0].params, {"x": 1})
+        self.assertEqual(tasks[0].timeout_s, 42)
+        self.assertEqual(tasks[1].label(), "m2#1", "缺 name 时用 method#i，保证 resume 稳定")
+
+    def test_stratified_sample(self) -> None:
+        from pybma.cli import _stratified_sample
+
+        tasks = [Task("a"), Task("b"), Task("a"), Task("b"), Task("a")]
+        self.assertEqual([t.method for t in _stratified_sample(tasks, 1)], ["a", "b"])
+        self.assertEqual([t.method for t in _stratified_sample(tasks, 2)], ["a", "b", "a", "b"])
+
+    def test_auto_n_warm_uses_plateau(self) -> None:
+        import types
+
+        from pybma.cli import _auto_n
+
+        journal = ROOT / ".tmp-tests" / f"j-{os.getpid()}-{id(self)}.jsonl"
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        from pybma.schedule import params_key
+
+        k_long, k_short = params_key({"i": 1}), params_key({"i": 2})
+        rows = [
+            {"name": "long", "method": "m", "params_key": k_long, "ok": True, "elapsed_ms": 163_000},
+            {"name": "short", "method": "m", "params_key": k_short, "ok": True, "elapsed_ms": 4_000},
+        ]
+        journal.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        tasks = [Task("m", params={"i": 1}, name="long"), Task("m", params={"i": 2}, name="short")]
+        n = _auto_n(tasks, str(journal), types.SimpleNamespace(max_workers=4))
+        self.assertEqual(n, 1, "一个长任务封顶时，1 个 worker 就够（plateau=1）")
+
+    def test_auto_n_cold_falls_back(self) -> None:
+        import types
+
+        from pybma.cli import _auto_n
+
+        tasks = [Task("m", name=f"t{i}") for i in range(4)]
+        n = _auto_n(tasks, str(ROOT / ".tmp-tests" / "missing.jsonl"), types.SimpleNamespace(max_workers=4))
+        self.assertGreaterEqual(n, 1)
+        self.assertLessEqual(n, 4)
 
 
 if __name__ == "__main__":

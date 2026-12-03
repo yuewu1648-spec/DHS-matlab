@@ -4,6 +4,27 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [0.21.0] - 2026-12-03
+
+### Added
+- **`pybma calibrate`**：冷启动校准。分层抽样（每个方法 1 个）跑一小批，把真实耗时写进台账，
+  供后续 `plan` / `run --auto-n` 使用。
+- **`pybma run --auto-n`**：有历史时用预测的 plateau 点自动选并发度；无历史时按可用内存给默认值，
+  并在 stderr 明确标注依据（不静默猜）。
+
+### Research note（为什么不给静态先验）
+用 4 个真实拟合样本检验"静态特征 → 耗时"：sir（3 变量/1601 点/2 参数/3 起点）4.2 s 与
+goodwin（3 变量/1201 点/4 参数/3 起点）163.1 s 差 **39×**；enzyme-ms8 的起点数是 enzyme 的 2 倍却更快
+（22.3 vs 29.1 s）。耗时由优化器行为（刚性/振荡、多起点收敛）决定，不由模型规模决定。
+因此**不发布假精度先验**，改为"先测再排"。分析表见 `docs/PY_ORCHESTRATION.md`。
+
+### Changed
+- `pybma calibrate` / `run` 共用 `_load_tasks` / `_stratified_sample` / `_execute`，行为不变。
+
+### Notes
+- 无 `bma_*` 工具面变化，`bma.modelSpec.v1` 不变，MATLAB 代码零改动。
+- 单测 25 个（新增 auto-n 暖/冷路径、分层抽样、任务加载 4 组）。
+
 ## [0.20.0] - 2026-12-03
 
 ### Added

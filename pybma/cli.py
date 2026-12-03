@@ -1,4 +1,4 @@
-"""命令行入口：``python -m pybma <command>``。
+﻿"""命令行入口：``python -m pybma <command>``。
 
     pybma doctor  --work-dir W            启动并体检一台服务器
     pybma call    METHOD --params '{".."}' 直接发一次 RPC
@@ -163,36 +163,47 @@ def cmd_bench(args) -> int:
         pool.close(stop_servers=args.stop_after)
 
 
-def cmd_run(args) -> int:
-    """跑一个任务清单（JSON 数组），可并行、可断点续跑。"""
-    raw = json.loads(Path(args.tasks).read_text(encoding="utf-8-sig"))
-    tasks = [
+def _load_tasks(path: str, default_timeout: float | None = None) -> list[Task]:
+    raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    return [
         Task(
             method=t["method"],
             params=t.get("params") or {},
             name=t.get("name", f"{t['method']}#{i}"),
-            timeout_s=t.get("timeout_s") or args.timeout,
+            timeout_s=t.get("timeout_s") or default_timeout,
         )
         for i, t in enumerate(raw)
     ]
-    journal_path = args.journal or str(Path(args.work_root) / ".pybma-journal.jsonl")
-    journal = Journal(journal_path)
-    if getattr(args, "adaptive", False) and len(tasks) > 1:
-        model = CostModel.from_jsonl([journal_path])
-        tasks = lpt_order(tasks, model)
-        print(f"[adaptive] 按历史耗时降序派发（已知样本 {len(model.global_samples)}）", file=sys.stderr)
-    if args.resume and journal is not None:
-        names = [t.label() for t in tasks]
-        keep = set(journal.pending(names))
-        skipped = len(tasks) - len(keep)
-        tasks = [t for t in tasks if t.label() in keep]
-        print(f"[resume] 已完成 {skipped} 个，剩余 {len(tasks)} 个", file=sys.stderr)
 
+
+def _stratified_sample(tasks: list[Task], per_method: int = 1) -> list[Task]:
+    """每个方法抽前 per_method 个（保持原顺序），用于冷启动校准。"""
+    seen: dict[str, int] = {}
+    out: list[Task] = []
+    for t in tasks:
+        if seen.get(t.method, 0) < per_method:
+            out.append(t)
+            seen[t.method] = seen.get(t.method, 0) + 1
+    return out
+
+def _record(journal: Journal, res) -> None:
+    journal.record(
+        res.task.label(),
+        res.ok,
+        method=res.task.method,
+        params_key=params_key(res.task.params),
+        state=res.state,
+        elapsed_ms=round(res.elapsed_ms, 1),
+        attempts=res.attempts,
+    )
+
+
+def _execute(tasks: list[Task], n: int, args, journal: Journal) -> list:
     results = []
-    if args.n > 1:
+    if n > 1:
         pool = MatlabPool(
             Path(args.work_root).resolve(),
-            n=args.n,
+            n=n,
             project_root=args.project_root,
             startup_timeout_s=args.startup_timeout,
             call_timeout_s=args.timeout,
@@ -203,8 +214,7 @@ def cmd_run(args) -> int:
             for fut in futures:
                 res = fut.result()
                 results.append(res)
-                if journal is not None:
-                    journal.record(res.task.label(), res.ok, method=res.task.method, params_key=params_key(res.task.params), state=res.state, elapsed_ms=round(res.elapsed_ms, 1), attempts=res.attempts)
+                _record(journal, res)
         finally:
             pool.close(stop_servers=args.stop_after)
     else:
@@ -213,21 +223,91 @@ def cmd_run(args) -> int:
             for t in tasks:
                 res = run_task(client, t)
                 results.append(res)
-                if journal is not None:
-                    journal.record(res.task.label(), res.ok, method=res.task.method, params_key=params_key(res.task.params), state=res.state, elapsed_ms=round(res.elapsed_ms, 1), attempts=res.attempts)
+                _record(journal, res)
         finally:
             if args.stop_after:
                 client.stop()
+    return results
 
+
+def _auto_n(tasks: list[Task], journal_path: str, args) -> int:
+    """有历史就用预测的 plateau 点；没有就按内存给默认值（并说明）。"""
+    cap = int(getattr(args, "max_workers", 4))
+    model = CostModel.from_jsonl([journal_path])
+    if model.global_samples:
+        info = plan_batch(tasks, model, n_max=cap)
+        n = info["plateau_n"] or info["best_n"]
+        n = max(1, min(cap, len(tasks), n))
+        print(
+            f"[auto-n] n={n}：历史 {len(model.global_samples)} 条，plateau={info['plateau_n']}，"
+            f"预测完工 {info['best_lpt_makespan_s']}s",
+            file=sys.stderr,
+        )
+    else:
+        n = max(1, min(cap, len(tasks), recommend_workers()["recommended_workers"]))
+        print(f"[auto-n] n={n}：无历史，按可用内存给默认值（先跑一批再看 plan）", file=sys.stderr)
+    return n
+
+
+def cmd_run(args) -> int:
+    """跑一个任务清单（JSON 数组），可并行、可断点续跑、可自动选并发度。"""
+    tasks = _load_tasks(args.tasks, args.timeout)
+    journal_path = args.journal or str(Path(args.work_root) / ".pybma-journal.jsonl")
+    journal = Journal(journal_path)
+    if getattr(args, "adaptive", False) and len(tasks) > 1:
+        model = CostModel.from_jsonl([journal_path])
+        tasks = lpt_order(tasks, model)
+        print(f"[adaptive] 按历史耗时降序派发（已知样本 {len(model.global_samples)}）", file=sys.stderr)
+    if args.resume:
+        names = [t.label() for t in tasks]
+        keep = set(journal.pending(names))
+        skipped = len(tasks) - len(keep)
+        tasks = [t for t in tasks if t.label() in keep]
+        print(f"[resume] 已完成 {skipped} 个，剩余 {len(tasks)} 个", file=sys.stderr)
+
+    n = int(args.n)
+    if getattr(args, "auto_n", False) and n <= 1 and len(tasks) > 1:
+        n = _auto_n(tasks, journal_path, args)
+
+    results = _execute(tasks, n, args, journal)
     _dump(
         {
             "ok": all(r.ok for r in results),
+            "n_workers": n,
             "summary": summarize(results),
             "results": [r.to_dict() for r in results],
         }
     )
     return 0 if all(r.ok for r in results) else 1
 
+
+def cmd_calibrate(args) -> int:
+    """冷启动校准：分层抽样跑一小批，把真实耗时写进台账，供后续 plan/auto-n 使用。
+
+    没有历史时任何"静态特征先验"都不靠谱（见 docs/PY_ORCHESTRATION.md 的特征分析），
+    所以这里用"先测再排"代替"猜"。
+    """
+    tasks = _load_tasks(args.tasks, args.timeout)
+    sample = _stratified_sample(tasks, args.sample)
+    if not sample:
+        _dump({"ok": False, "error": "没有可抽样的任务"})
+        return 2
+    journal_path = args.journal or str(Path(args.work_root) / ".pybma-journal.jsonl")
+    n = max(1, min(args.n, len(sample)))
+    print(
+        f"[calibrate] 抽样 {len(sample)}/{len(tasks)} 个（每个方法最多 {args.sample} 个），n={n}",
+        file=sys.stderr,
+    )
+    results = _execute(sample, n, args, Journal(journal_path))
+    _dump(
+        {
+            "ok": all(r.ok for r in results),
+            "sampled": [r.to_dict() for r in results],
+            "journal": journal_path,
+            "next": f"pybma plan --tasks {args.tasks} --history {journal_path}",
+        }
+    )
+    return 0 if all(r.ok for r in results) else 1
 
 def cmd_plan(args) -> int:
     # 带任务清单：按历史耗时预测完工时间，比较 n=1..N 与 FIFO/LPT
@@ -379,8 +459,20 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--stop-after", action="store_true")
     r.add_argument("--resume", action="store_true", help="跳过台账里已成功的任务（需 name 稳定）")
     r.add_argument("--adaptive", action="store_true", help="按历史耗时降序派发（LPT）")
+    r.add_argument("--auto-n", action="store_true", help="按台账预测的 plateau 点自动选并发度")
+    r.add_argument("--max-workers", type=int, default=4, help="--auto-n 的上限")
     r.add_argument("--journal", default="", help="台账路径（默认 <work-root>/.pybma-journal.jsonl）")
     r.set_defaults(func=cmd_run)
+
+    cal = sp.add_parser("calibrate", help="冷启动校准：抽样跑一小批，填充耗时台账")
+    common(cal)
+    cal.add_argument("tasks", help="完整任务清单 JSON")
+    cal.add_argument("--sample", type=int, default=1, help="每个方法抽几个")
+    cal.add_argument("--n", type=int, default=2, help="抽样时的并发度")
+    cal.add_argument("--work-root", default="./.pybma-run")
+    cal.add_argument("--journal", default="")
+    cal.add_argument("--stop-after", action="store_true")
+    cal.set_defaults(func=cmd_calibrate)
 
     pl = sp.add_parser("plan", help="按内存或按任务清单推荐并发度/派发顺序")
     pl.add_argument("--reserve", type=float, default=4.0, help="为系统预留的 GB")

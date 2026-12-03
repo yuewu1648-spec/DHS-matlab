@@ -1,4 +1,4 @@
-# BioModel-MATLAB · 生物系统自主建模智能体（MATLAB 后端）
+﻿# BioModel-MATLAB · 生物系统自主建模智能体（MATLAB 后端）
 
 一个**基于 MATLAB** 的生物领域自主建模 agent：读取给定文献资料，运用**生物系统学**以及相关**数学 / 物理 / 化学生物学**知识，自主提出机制假设、构建数学模型，并用 MATLAB 完成符号分析、仿真、参数估计、可辨识性分析、验证与报告交付。
 
@@ -98,6 +98,13 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
   agent 源码零改动、越界路径被拒绝。
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
+
+## 0.21.0（冷启动：先测再排，而不是猜）
+
+- `pybma calibrate`：分层抽样跑一小批，把真实耗时写进台账。
+- `pybma run --auto-n`：有历史按 plateau 选 n，无历史按内存给默认值并明说依据。
+- 实测反例说明静态先验不可靠：sir 4.2 s vs goodwin 163.1 s（特征几乎相同，差 39×）。
+- 详见 `docs/PY_ORCHESTRATION.md` 的"冷启动"一节。
 
 ## 0.20.0（pybma 自适应派发：先预测，再决定开几个 worker）
 
