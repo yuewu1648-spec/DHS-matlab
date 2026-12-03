@@ -1,8 +1,37 @@
-# Changelog
+﻿# Changelog
 
 本文件记录 BioModel-MATLAB agent 的**对外可见变更**（工具面、模型规格 schema、preset 组成、MATLAB 后端行为）。
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
+
+## [1.1.0] - 2026-12-03
+
+**内核并行（MATLAB）：多起点批量化，结果逐位不变。**
+
+### Added
+- `bma.fit.estimate` 支持 `options.parallel`：`auto`（默认，能并行就并行）/ `off` / 数字。
+  实现为**分批**：批大小 = `min(可用 worker, nStarts, early_stop_min_starts, 核数)`，
+  因此**早停粒度与串行完全一致**，不会多跑起点。
+- 并行不可用时自动回落并写 warning（未授权 PCT、`parfor` 序列化失败两种情况）。
+
+### Changed
+- `bma.model.simulate` 新增 `oscillation` 选项（默认 `true`，行为不变）；
+  `bma.fit.simulatePredictions` 在拟合路径显式关闭振荡指标——参数搜索用不到，实测约占单次仿真 6%。
+
+### Measured（goodwin，3 起点，放开时间预算以测纯算法时间）
+| 模式 | 墙钟 | R² | RMSE |
+|---|---|---|---|
+| `parallel=off` | **399.4 s** | 0.9999199002699205 | 0.007662594042105121 |
+| `parallel=auto`（三次） | 213.0 / 109.9 / 162.5 s | 同上（**逐位相同**） | 同上（**逐位相同**） |
+
+中位 162.5 s → **2.46×**；最差 213.0 s（含 parpool 冷启动 ~35 s）→ 1.88×。
+结果一致性：三次并行运行的 R²、RMSE 与串行**完全相同**（起点预生成、`optLocal` 无随机数）。
+
+### Notes
+- 墙钟守卫（`fit_seconds`/`start_seconds`）在并行下触发时刻会变，极端情况下可能截断在不同迭代；
+  需要**逐位复现**时用 `parallel:"off"`。
+- 3 起点只发 3 个 worker：`parfor` 的加速上限由起点数决定，不是核数。
+- 无 `bma_*` 工具名/参数变化（`options.parallel` 为新增可选字段），`bma.modelSpec.v1` 不变。
 
 ## [1.0.0] - 2026-12-03
 

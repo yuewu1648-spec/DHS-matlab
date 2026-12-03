@@ -99,6 +99,15 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
 
+## 1.1.0（内核并行：多起点批量化）
+
+- `bma.fit.estimate` 新增 `options.parallel = auto|off|N`（默认 auto）：多起点分批并行，
+  批大小受 `early_stop_min_starts` 约束 → **早停语义与串行一致**，不多跑起点。
+- 实测 goodwin（3 起点）：串行 399.4 s → 并行 109.9–213.0 s（中位 162.5 s，**2.46×**），
+  R²/RMSE 与串行**逐位相同**。3 起点即加速上限 3×，不是核数。
+- 拟合路径关闭振荡指标（`oscillation=false`），省掉每次评估约 6% 的无效计算。
+- 未授权 PCT 或 `parfor` 序列化失败时自动回落串行并告警。
+
 ## 1.0.0（编排层达成总目标：内容寻址复用）
 
 - 总目标与七条验收见 `docs/ORCHESTRATION_GOAL.md`；本版补齐最后一条（A5/A6）。

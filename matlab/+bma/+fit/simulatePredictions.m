@@ -74,6 +74,9 @@ if coreAvailable
     simOpts.rtol = rtol;
     simOpts.atol = atol;
     simOpts.param_overrides = pStruct;
+    % 拟合只需要在观测时刻的预测值，振荡指标/周期估计在参数搜索里没有任何用处，
+    % 却每次评估都要算一遍（实测约占单次仿真 6%）。
+    simOpts.oscillation = false;
     if isfield(opts, 'mass_matrix') && ~isempty(opts.mass_matrix)
         simOpts.mass_matrix = opts.mass_matrix;
     end

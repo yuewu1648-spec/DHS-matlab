@@ -91,6 +91,7 @@
 - **0.18.1（fit time_unit，PATCH）**：`bma_model_fit` 的 `options.time_unit` 真正生效（`bma.fit.timeFactor` 换算到 `spec.time.unit`）；未传时仍按 spec 单位解释时间列；fitResult 只增 `data` provenance 字段；`bma.modelSpec.v1` 不变。
 - **0.18.2（workflow 重组 + resolveModel 修复，PATCH）**：`bio-modeling-workflow` 去掉版本节、按当前行为合并；`bma.fit.resolveModel` 改用 `which` 解析 `bma.model.build`，直接传 spec 可用；无工具/spec schema 变化。
 - **0.18.3（skill 去版本化收尾，PATCH）**：`matlab-modeling-troubleshooting`/`bio-model-report`/`model-fit-identifiability` 去掉版本追加节并按当前行为重组；无工具/spec schema 变化。
+- **1.1.0（内核并行，MINOR）**：ma.fit.estimate 新增可选 options.parallel（uto|off|N，默认 auto，分批并行且批大小受 early_stop_min_starts 约束，早停语义与串行一致）；ma.model.simulate 新增可选 oscillation（默认 true，行为不变）；ma.fit.simulatePredictions 在拟合路径关闭振荡指标。并行与串行结果逐位一致；时间守卫下的触发时刻可能不同，需要逐位复现时用 parallel:'off'。ma_* 工具名/必填参数不变，ma.modelSpec.v1 不变。
 - **1.0.0（pybma 编排层总目标达成，MAJOR-里程碑）**：新增 pybma/cache.py（内容寻址指纹与命中验证）、un --reuse/--no-cache、pybma cache stats|clear、dag.precheck/fingerprints；TaskResult.state 新增 CACHED（只增）；修复 un_dag 在全部命中时误判 SKIPPED 的缺陷。ma_* 工具面、ma.modelSpec.v1、MATLAB 代码均不变——升级对既有建模流程无破坏性影响。
 - **0.23.0（依赖调度，MINOR）**：Task 增加可选 depends_on；新增 pybma/dag.py（alidate/	opo_order/un_dag）与 un --dag；上游失败时下游返回 state=SKIPPED、error.code=PYBMA_UPSTREAM_FAILED（新增状态值，属只增）。MATLAB 代码、ma_* 工具面与 ma.modelSpec.v1 不变。
 - **0.22.0（运行摘要，MINOR）**：新增 pybma/report.py（pybma.digest.v1 JSON + Markdown）与 pybma report 子命令、un --digest；Markdown 可直接作 ma_report_build 的 extra_sections_json；MATLAB 代码、ma_* 工具面与 ma.modelSpec.v1 不变。

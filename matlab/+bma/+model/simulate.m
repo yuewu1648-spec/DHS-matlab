@@ -358,10 +358,12 @@ res.initial = vectorToStruct(y0, m.species);
 res.paramValues = vectorToStruct(p, m.params);
 res.outputs = outputs;
 res.outputSummary = summary;
-try
-    res.oscillation = bma.model.oscillationMetrics(tvec, Y, m.species, opts);
-catch err
-    res.oscillation_warning = err.message;
+if opts.oscillation
+    try
+        res.oscillation = bma.model.oscillationMetrics(tvec, Y, m.species, opts);
+    catch err
+        res.oscillation_warning = err.message;
+    end
 end
 if ~isempty(outputSeries)
     res.outputSeries = outputSeries;
@@ -426,7 +428,8 @@ aliases = struct( ...
     'mass_matrix', 'mass_matrix', 'mass', 'mass_matrix', 'massmatrix', 'mass_matrix', ...
     'max_seconds', 'max_seconds', 'maxseconds', 'max_seconds', 'timeout_s', 'max_seconds', ...
     'write_csv', 'write_csv', 'writecsv', 'write_csv', ...
-    'include_series', 'include_series', 'includeseries', 'include_series');
+    'include_series', 'include_series', 'includeseries', 'include_series', ...
+    'oscillation', 'oscillation');
 fn = fieldnames(raw);
 for k = 1:numel(fn)
     key = lower(fn{k});
@@ -443,7 +446,7 @@ defaults = struct('solver', 'ode15s', 'rtol', 1e-6, 'atol', 1e-9, ...
     'initial_overrides', struct(), 'param_overrides', struct(), ...
     'run_dir', '', 'timeseries_path', '', 'work_dir', '', ...
     'maxstep', [], 'max_seconds', Inf, 'write_csv', true, 'include_series', false, ...
-    'mass_matrix', []);
+    'mass_matrix', [], 'oscillation', true);
 fn = fieldnames(defaults);
 for k = 1:numel(fn)
     if ~isfield(opts, fn{k})

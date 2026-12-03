@@ -133,51 +133,68 @@ fitSeconds = getNum(opts, 'fit_seconds', 150);
 startSeconds = getNum(opts, 'start_seconds', 45);
 fitTimer = tic;
 stoppedEarly = '';
-for s = 1:nStarts
-    tStart = tic;
+
+% ---------------- 并行能力 ----------------
+% 起点矩阵是预先生成的（generateStarts 固定种子），optLocal 内部不用随机数，
+% 因此"批量并行"与"逐个串行"得到的结果逐位一致；差别只在完成顺序。
+% 批大小上限取 earlyStopMinStarts，保证早停粒度不变（不会多跑起点）。
+[nWorkers, parallelNote] = resolveWorkers(opts, nStarts, earlyStopMinStarts);
+if ~isempty(parallelNote)
+    warnings{end+1} = parallelNote;
+end
+
+sDone = 0;
+while sDone < nStarts && isempty(stoppedEarly)
     remaining = fitSeconds - toc(fitTimer);
-    if s > 1 && remaining <= 3
+    if sDone > 0 && remaining <= 3
         stoppedEarly = sprintf('时间预算（%.0fs）用尽', fitSeconds);
         break
     end
+    k = min(nWorkers, nStarts - sDone);
+    idx = sDone + (1:k);
     optOptsS = optOpts;
     optOptsS.max_seconds = min(startSeconds, max(5, remaining));
-    try
-        out = bma.fit.optLocal(m, data, starts(s, :).', fitNames, fixedVals, optOptsS);
-    catch err
-        out = struct('pFit', starts(s, :).', 'pAll', [], 'sse', Inf, ...
-            'residual', [], 'jac', zeros(numel(data.Y), nFitted), ...
-            'exitflag', -1, 'iterations', 0, 'solver', 'error', ...
-            'converged', false, 'message', err.message, 'pred', [], ...
-            'nRes', numel(data.Y), 'penalty_used', true, ...
-            'n_evaluations', 0, 'n_failures', 1);
+
+    outs = cell(1, k);
+    secs = zeros(1, k);
+    if k > 1
+        try
+            parfor j = 1:k
+                [outs{j}, secs(j)] = runOneStart(m, data, starts(idx(j), :), ...
+                    fitNames, fixedVals, optOptsS);
+            end
+        catch parErr
+            % 结构体含不可序列化对象等情况下回退串行，结果不变。
+            for j = 1:k
+                [outs{j}, secs(j)] = runOneStart(m, data, starts(idx(j), :), ...
+                    fitNames, fixedVals, optOptsS);
+            end
+            warnings{end+1} = sprintf('并行多起点回退串行：%s', parErr.message);
+        end
+    else
+        for j = 1:k
+            [outs{j}, secs(j)] = runOneStart(m, data, starts(idx(j), :), ...
+                fitNames, fixedVals, optOptsS);
+        end
     end
-    if isfield(out, 'n_failures')
-        totalFailures = totalFailures + out.n_failures;
+
+    for j = 1:k
+        out = outs{j};
+        [solverInfo, best, totalFailures, timeouts] = recordStart( ...
+            solverInfo, best, totalFailures, timeouts, out, idx(j), secs(j), startKind(idx(j)));
     end
-    if isfield(out, 'timed_out') && out.timed_out
-        timeouts = timeouts + 1;
-    end
-    solverInfo(end+1) = struct('start', s, 'solver', out.solver, ...
-        'sse', out.sse, 'exitflag', out.exitflag, ...
-        'iterations', out.iterations, 'converged', out.converged, ...
-        'message', out.message, 'n_evaluations', getNum(out, 'n_evaluations', 0), ...
-        'n_failures', getNum(out, 'n_failures', 0), ...
-        'seconds', toc(tStart), ...
-        'start_kind', startKind(s)); %#ok<AGROW>
-    prevBest = best;
-    if isempty(best) || out.sse < best.sse
-        best = out;
-    end
+    sDone = sDone + k;
+
     % 默认允许高优度早停，但至少探索 min(4, multistart) 个起点，避免只
     % 跑 2/12 就下结论（ISSUE-005）；可用 early_stop_r2=Inf 完全关闭。
-    if s >= earlyStopMinStarts && best.converged && isfinite(best.sse) && isfinite(earlyStopR2) ...
+    if sDone >= earlyStopMinStarts && ~isempty(best) && best.converged ...
+            && isfinite(best.sse) && isfinite(earlyStopR2) ...
             && best.sse <= (1 - earlyStopR2) * max(dataSst, realmin)
         stoppedEarly = sprintf('已找到 R²>=%.4f 的解（至少 %d 起点）', earlyStopR2, earlyStopMinStarts);
         break
     end
-    if getNum(opts, 'perfect_early_stop', false) && s >= earlyStopMinStarts ...
-            && isfinite(best.sse) && best.sse <= perfectScale && best.converged
+    if getNum(opts, 'perfect_early_stop', false) && sDone >= earlyStopMinStarts ...
+            && ~isempty(best) && isfinite(best.sse) && best.sse <= perfectScale && best.converged
         stoppedEarly = '完美拟合';
         break
     end
@@ -1122,3 +1139,81 @@ s = char(s);
 s = strrep(s, ',', '，');
 s = strrep(s, newline, ' ');
 end
+
+% =========================================================================
+% 多起点并行辅助
+% =========================================================================
+function [n, note] = resolveWorkers(opts, nStarts, earlyStopMinStarts)
+%RESOLVEWORKERS 决定批大小。默认 auto：能用 PCT 就并行，否则串行。
+% 批大小不超过 earlyStopMinStarts，保证早停语义与串行一致（不额外多跑起点）。
+n = 1;
+note = '';
+mode = 'auto';
+if isfield(opts, 'parallel') && ~isempty(opts.parallel)
+    mode = opts.parallel;
+end
+if ischar(mode) || (isstring(mode) && isscalar(mode))
+    mstr = lower(strtrim(char(mode)));
+    if strcmp(mstr, 'off')
+        return
+    end
+    if strcmp(mstr, 'auto')
+        want = nStarts;
+    else
+        want = str2double(mstr);
+        if isnan(want)
+            want = nStarts;
+        end
+    end
+else
+    want = double(mode);
+end
+if ~(want > 1) || nStarts < 2
+    return
+end
+if license('test', 'Distrib_Computing_Toolbox') ~= 1
+    note = '未授权 Parallel Computing Toolbox：多起点回退串行。';
+    return
+end
+n = max(1, min([round(want), nStarts, earlyStopMinStarts, feature('numcores')]));
+if n < 2
+    n = 1;
+end
+end
+
+function [out, secs] = runOneStart(m, data, startRow, fitNames, fixedVals, optOptsS)
+%RUNONESTART 跑一个起点；失败转惩罚结构（与串行路径语义一致）。
+t0 = tic;
+try
+    out = bma.fit.optLocal(m, data, startRow(:), fitNames, fixedVals, optOptsS);
+catch err
+    out = struct('pFit', startRow(:), 'pAll', [], 'sse', Inf, ...
+        'residual', [], 'jac', zeros(numel(data.Y), numel(fitNames)), ...
+        'exitflag', -1, 'iterations', 0, 'solver', 'error', ...
+        'converged', false, 'message', err.message, 'pred', [], ...
+        'nRes', numel(data.Y), 'penalty_used', true, ...
+        'n_evaluations', 0, 'n_failures', 1);
+end
+secs = toc(t0);
+end
+
+function [solverInfo, best, totalFailures, timeouts] = recordStart( ...
+        solverInfo, best, totalFailures, timeouts, out, s, secs, kindName)
+%RECORDSTART 记录一个起点的结果并更新最优解。
+if isfield(out, 'n_failures')
+    totalFailures = totalFailures + out.n_failures;
+end
+if isfield(out, 'timed_out') && out.timed_out
+    timeouts = timeouts + 1;
+end
+solverInfo(end+1) = struct('start', s, 'solver', out.solver, ...
+    'sse', out.sse, 'exitflag', out.exitflag, ...
+    'iterations', out.iterations, 'converged', out.converged, ...
+    'message', out.message, 'n_evaluations', getNum(out, 'n_evaluations', 0), ...
+    'n_failures', getNum(out, 'n_failures', 0), ...
+    'seconds', secs, 'start_kind', kindName);
+if isempty(best) || out.sse < best.sse
+    best = out;
+end
+end
+
