@@ -259,6 +259,43 @@ pybma report --journal .pybma-run/.pybma-journal.jsonl \
 2. **不推断**：只搬运台账/产物里已有的事实，不重算、不补全；台账缺 `n_workers` 就写"并发度未记录"。
 3. **可重建**：`report` 只读台账与 run 目录，不需要 MATLAB（实测 <0.2 s）。
 
+## 依赖调度（DAG）：上游失败，下游别跑
+
+真实建模流程有依赖，不是平铺清单：
+
+```
+literature.ingest → spec.validate → model.build → fit.estimate → report.build
+```
+
+`pybma/dag.py` 支持在任务清单里写 `depends_on`：
+
+```json
+[
+  {"name": "spec", "method": "spec.validate", "params": {"spec_path": "m.json"}},
+  {"name": "fit",  "method": "fit.estimate",  "params": {...}, "depends_on": ["spec"]},
+  {"name": "rep",  "method": "report.build",  "params": {...}, "depends_on": ["fit"]}
+]
+```
+
+语义：
+
+- **就绪即派发**：依赖全部成功的任务立刻进池，按预测耗时降序（与 LPT 一致）；
+- **失败传播是保守的**：只有显式声明的依赖才传播；上游 `FAILED`/`SKIPPED` → 下游标记
+  `SKIPPED` + `PYBMA_UPSTREAM_FAILED`，**不执行**，不浪费 163 s 去跑一个注定没用的拟合；
+- 无依赖的任务照常跑，不被牵连；
+- 环 / 未知依赖 / 重名在派发前就报 `DagError`，不会跑到一半才发现。
+
+真机验证（`随机HH` 工作区，2 工作区，故意让第二步失败）：
+
+```
+bad        → FAILED   (BMA_READJSON: 文件不存在)
+after_bad  → SKIPPED  (PYBMA_UPSTREAM_FAILED, upstream=[bad])
+ping       → OK
+independent→ OK        ← 无依赖，不被牵连
+```
+
+`pybma run --dag` 可强制启用；清单里只要出现 `depends_on` 也会自动走 DAG。
+
 ## 路线图
 
 - **M0 客户端**（完成）：协议复刻 + CLI + 单测（假服务器线程 + 真子进程杀树）。

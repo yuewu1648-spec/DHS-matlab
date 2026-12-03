@@ -4,6 +4,26 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [0.23.0] - 2026-12-03
+
+### Added
+- **依赖调度（DAG）**：`Task.depends_on` + `pybma/dag.py`（`validate` / `topo_order` / `run_dag`）。
+  - 就绪即派发，优先级与 LPT 一致（按预测耗时降序）；
+  - 上游 `FAILED`/`SKIPPED` → 下游标记 `SKIPPED` + `PYBMA_UPSTREAM_FAILED`，**不执行**；
+  - 环 / 未知依赖 / 重名在派发前报 `DagError`；
+  - 无 `depends_on` 的任务不被牵连。
+- `pybma run --dag`（清单里出现 `depends_on` 时自动启用）。
+
+### Verified
+真机（`随机HH`，2 工作区，故意让第二步失败）：
+`bad → FAILED(BMA_READJSON)`、`after_bad → SKIPPED(PYBMA_UPSTREAM_FAILED)`、
+`ping`/`independent → OK`——下游没有被执行，也没有牵连无关任务。
+
+### Notes
+- 失败传播是保守的：只有显式 `depends_on` 才传播（不猜隐式依赖）。
+- 无 `bma_*` 工具面变化，`bma.modelSpec.v1` 不变，MATLAB 代码零改动。
+- 单测 34 个（新增 DAG 校验/拓扑/失败传播/并发上限 7 组）。
+
 ## [0.22.0] - 2026-12-03
 
 ### Added

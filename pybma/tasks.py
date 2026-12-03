@@ -30,6 +30,8 @@ class Task:
     #: 超时后是否用缩减后的预算再试一次（默认关闭，与 bridge 语义一致）
     retry_on_timeout_with: float | None = None
     run_dir: str | None = None
+    #: 依赖的任务名（DAG 调度用）；上游失败则本任务被标记 SKIPPED
+    depends_on: list[str] = field(default_factory=list)
 
     def label(self) -> str:
         return self.name or self.method

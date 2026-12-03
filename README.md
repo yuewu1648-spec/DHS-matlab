@@ -99,6 +99,12 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
 
+## 0.23.0（依赖调度：上游失败，下游不跑）
+
+- 任务清单支持 `depends_on`；`pybma/dag.py` 做就绪即派发 + 失败传播。
+- 上游失败 → 下游 `SKIPPED`（`PYBMA_UPSTREAM_FAILED`），不浪费长拟合；无依赖任务不受牵连。
+- 环/未知依赖/重名在派发前报错。真机验证：`bad → FAILED`、`after_bad → SKIPPED`、`independent → OK`。
+
 ## 0.22.0（运行摘要进入交付物）
 
 - `pybma run --digest`：批次结束写 `pybma.digest.v1` JSON + 同名 Markdown。

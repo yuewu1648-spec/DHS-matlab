@@ -172,6 +172,7 @@ def _load_tasks(path: str, default_timeout: float | None = None) -> list[Task]:
             params=t.get("params") or {},
             name=t.get("name", f"{t['method']}#{i}"),
             timeout_s=t.get("timeout_s") or default_timeout,
+            depends_on=list(t.get("depends_on") or []),
         )
         for i, t in enumerate(raw)
     ]
@@ -231,6 +232,25 @@ def _execute(tasks: list[Task], n: int, args, journal: Journal) -> list:
     return results
 
 
+def _execute_dag(tasks: list[Task], n: int, args, journal: Journal) -> list:
+    """按依赖执行（DAG）：上游失败则下游 SKIPPED。"""
+    from .dag import run_dag
+
+    pool = MatlabPool(
+        Path(args.work_root).resolve(),
+        n=n,
+        project_root=args.project_root,
+        startup_timeout_s=args.startup_timeout,
+        call_timeout_s=args.timeout,
+    )
+    try:
+        pool.warmup()
+        model = CostModel.from_jsonl([journal.path])
+        return run_dag(pool, tasks, model=model, max_workers=n, on_result=lambda r: _record(journal, r))
+    finally:
+        pool.close(stop_servers=args.stop_after)
+
+
 def _auto_n(tasks: list[Task], journal_path: str, args) -> int:
     """有历史就用预测的 plateau 点；没有就按内存给默认值（并说明）。"""
     cap = int(getattr(args, "max_workers", 4))
@@ -270,7 +290,11 @@ def cmd_run(args) -> int:
     if getattr(args, "auto_n", False) and n <= 1 and len(tasks) > 1:
         n = _auto_n(tasks, journal_path, args)
 
-    results = _execute(tasks, n, args, journal)
+    use_dag = bool(getattr(args, "dag", False)) or any(t.depends_on for t in tasks)
+    if use_dag and len(tasks) > 1:
+        results = _execute_dag(tasks, max(1, n), args, journal)
+    else:
+        results = _execute(tasks, n, args, journal)
     digest_paths = None
     if getattr(args, "digest", ""):
         runs = list_runs(args.work_root) if Path(args.work_root).exists() else []
@@ -479,6 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--auto-n", action="store_true", help="按台账预测的 plateau 点自动选并发度")
     r.add_argument("--max-workers", type=int, default=4, help="--auto-n 的上限")
     r.add_argument("--digest", default="", help="写运行摘要 JSON + 同名 .md")
+    r.add_argument("--dag", action="store_true", help="按 depends_on 做依赖调度（上游失败则下游跳过）")
     r.add_argument("--journal", default="", help="台账路径（默认 <work-root>/.pybma-journal.jsonl）")
     r.set_defaults(func=cmd_run)
 
