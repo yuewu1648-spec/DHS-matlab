@@ -4,6 +4,37 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [0.19.0] - 2026-12-03
+
+### Added
+- **pybma 编排层（Python）**：`pybma/` 在 MATLAB 内核之上提供调度、并发、索引与遥测；**MATLAB 代码零改动**。
+  - `client.py`：直接实现 `.bma/server` 文件协议（token / inbox / outbox / state.json），已存在服务器时 attach 复用其 token；
+  - `pool.py`：N 个隔离工作区 × N 个服务器——`addpath`/`prefdir`/`clear functions` 是进程级全局状态，共享进程会让任务互相污染；
+  - `tasks.py`：任务状态机与重试分类（`BMA_TIMEOUT` 不重试；`BMA_SERVER_EXITED`/`START_TIMEOUT`/`AUTH` 重试一次）；
+  - `artifacts.py`：run 目录索引（模型 / fit 指标 / 敏感性 / 产物 SHA-256）+ SQLite，**不启动 MATLAB**；
+  - `telemetry.py`（JSONL 事件）、`journal.py`（断点续跑台账）、`sysinfo.py`（按内存给并发度建议）。
+- CLI：`doctor / call / health / stop / bench / run / plan / runs / digest / index / stats / reap`。
+- `docs/PY_ORCHESTRATION.md`：协议、并发模型、实测数据与已知限制。
+- 基准脚本：`scripts/pybma_regress.py`（真实负载回归）、`scripts/pybma_parallel_hh.py`（参数扫描并行）、`scripts/pybma_bench_fit.py`（拟合并行 + 崩溃恢复）。
+
+### Changed
+- `pybma run --n>1` 真并发提交（`pool.submit_task`）；此前的 `--n` 分支实际是串行轮转（PATCH 级修复随本版交付）。
+
+### Fixed
+- `run_dir` 必须写入 `params`（`server/dispatch.m:ensureRun` 只读 `params.run_dir`）；此前只放在请求信封会生成意料之外的 run。
+- Windows 下参数文件统一按 UTF-8（`utf-8-sig`）读取；ASCII 写入会把中文路径截成 `??` 并触发 `BMA_READJSON`。
+
+### Measured（R2024a，真实工作区）
+- 随机 HH `I_app` 扫描 8 点（20 状态 / 29 反应）：17.73 s → **6.47 s（4 工作区，2.74×）**，串/并行 `final/min/max` 逐位一致；
+- 4 个不同模型拟合：219.0 s → 169.9 s（**1.29×**；goodwin 单次 163 s 构成长尾，Amdahl 上界 1.34×）；
+- 崩溃恢复：拟合中杀进程树 → `BMA_SERVER_EXITED` → **18.3 s** 惰性重启并成功；
+- `pybma runs` 0.25 s、`pybma digest` 0.4 s（85 个产物，不启动 MATLAB）。
+
+### Notes
+- **绘图与报告仍由 MATLAB 产出**（`exportFig`）；Python 只做调度、索引与排版，不重实现 `spec.validate` 与报告生成，避免双实现漂移。
+- `bma_*` 工具名 / 参数 / 返回结构不变，`bma.modelSpec.v1` 不变。
+- `pybma` 自带独立版本号（0.1.0），与 agent 版本解耦；单测 17 个（无 MATLAB 依赖）。
+
 ## [0.18.3] - 2026-12-01
 
 ### Changed（skill 去版本化收尾）

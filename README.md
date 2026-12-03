@@ -99,6 +99,14 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
 
+## 0.19.0（pybma 编排层：Python 客户端 + 并发池 + 产物索引）
+
+- MATLAB 内核外新增 **Python 编排层**：文件协议客户端、N 工作区并发池、任务重试/预算、run 索引与遥测；**MATLAB 侧零改动**。
+- 实测：随机 HH 参数扫描 4 工作区 **2.74×**；4 个模型拟合并行 **1.29×**（goodwin 单次 163 s 为长尾，Amdahl 上界 1.34×）；拟合中杀进程后 **18.3 s** 自动重启。
+- `pybma runs / digest / index` 不启动 MATLAB（0.25–0.4 s）；`plan` 按可用内存给并发度；`reap` 回收残留服务器；`run --resume` 断点续跑。
+- **绘图与报告仍由 MATLAB 产出**，Python 只做调度、索引与排版（不重实现 spec 校验，避免双实现漂移）。
+- 详见 `docs/PY_ORCHESTRATION.md`。
+
 ## 0.17.0（BLIND-LIT 词表泛化：去单篇文献特化）
 
 - **BL-1/BL-2 可配置词表**：新增 `vocabulary_json`（`ambiguity_terms` / `coupled_species` / `disable`），解析后的词表写入 `blind/protocol.json`；默认词表覆盖 `as a function of`/`depends on`/`delay`/`sigmoid*`/`saturat*`/`two-pool`/`hysteresis`/`biphasic`/`feedback` 等，并识别 NADH/NADPH/GSH/Ca/Mg 池。
