@@ -80,6 +80,18 @@ p3d = bma.plot.phase3d(m3, r3, opts3);
 assertFile(p3d, 'phase3_species');
 fprintf('[PASS] 3D phase projection\n');
 
+% zlim that would cut the 3D trajectory must be widened as well.
+opts3b = opts3;
+opts3b.name = 'phase3_axisguard.png';
+opts3b.zlim = [0 1e-6];
+lastwarn('');
+p3db = bma.plot.phase3d(m3, r3, opts3b);
+[~, warnId3] = lastwarn;
+assert(strcmp(warnId3, 'bma:plot:axisExpanded'), ...
+    'phase3d 未对裁剪 zlim 发出 bma:plot:axisExpanded（实际 %s）', warnId3);
+assertFile(p3db, 'phase3_axisguard');
+fprintf('[PASS] phase3d zlim axis guard\n');
+
 % --- 2d. oscillator metrics (ISSUE-012A) -----------------------------------
 tt = linspace(0, 40, 4001).';
 met = bma.model.oscillationMetrics(tt, sin(tt), {'x'}, struct());
@@ -112,6 +124,42 @@ opts2.limit_cycle = true;
 p2b = bma.plot.phase(m2, res2, opts2);
 assertFile(p2b, 'phase_limit_cycle');
 fprintf('[PASS] limit-cycle phase portrait: %s\n', p2b);
+
+% --- 2b2. axis guard: literature-style limits must not cut the cycle ------
+xs = [0.28 5 883.2];
+ys = [262.7 1510 450];
+limA = bma.plot.phaseLimits(xs, ys, struct('xlim', [0 130], 'ylim', [0 3000]));
+assert(limA.expanded, '裁剪轨迹的 xlim 未被识别');
+assert(limA.xlim(1) <= min(xs) && limA.xlim(2) >= max(xs), ...
+    '扩展后的 xlim 仍切掉轨迹：%s', mat2str(limA.xlim));
+assert(limA.ylim(1) <= min(ys) && limA.ylim(2) >= max(ys), ...
+    '扩展后的 ylim 仍切掉轨迹：%s', mat2str(limA.ylim));
+limB = bma.plot.phaseLimits(xs, ys, struct('xlim', [0 130], 'allow_clip', true));
+assert(~limB.expanded && isequal(limB.xlim, [0 130]), ...
+    'allow_clip=true 时不应扩展 xlim');
+assert(limB.clipped, 'allow_clip=true 时 clipped 应为 true');
+limC = bma.plot.phaseLimits(xs, ys, struct());
+assert(limC.xlim(1) < min(xs) && limC.xlim(2) > max(xs), ...
+    '默认轴范围没有留边距');
+limD = bma.plot.phaseLimits(xs, ys, struct('xlim', [0 1000]));
+assert(~limD.expanded && isequal(limD.xlim, [0 1000]), ...
+    '覆盖数据的精确请求范围不应被改写');
+assert(~limA.clipped && ~limC.clipped && ~limD.clipped, ...
+    '非 allow_clip 的最终轴范围不应切掉数据');
+fprintf('[PASS] phase axis guard (expand / allow_clip / pad)\n');
+
+% phase 本身也必须把被裁剪的请求范围扩展，并给出 bma:plot:axisExpanded。
+opts2c = opts2;
+opts2c.name = 'phase_limit_cycle_axisguard.png';
+opts2c.xlim = [0 1e-3];
+opts2c.ylim = [0 1e-3];
+lastwarn('');
+p2c = bma.plot.phase(m2, res2, opts2c);
+[~, warnId] = lastwarn;
+assert(strcmp(warnId, 'bma:plot:axisExpanded'), ...
+    'phase 未对裁剪请求发出 bma:plot:axisExpanded（实际 %s）', warnId);
+assertFile(p2c, 'phase_limit_cycle_axisguard');
+fprintf('[PASS] phase() widens clipping limits\n');
 
 % --- 2c. dispatch auto-adds phase for a 2-state model ----------------------
 rpcReq = struct('work_dir', workDir);

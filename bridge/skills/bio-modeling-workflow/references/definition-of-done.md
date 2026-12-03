@@ -35,6 +35,7 @@
 - [ ] 报告 warnings 逐条处理；图/数据在 `report/figures` 或 `artifacts/`，不依赖 run_dir 外绝对路径。
 - [ ] 报告含：机制/方程/假设/参数证据/拟合/可辨识性/验证/局限/复现命令。
 - [ ] 复现块：agent 版本、run_id、fit seed（默认 42）、MATLAB 版本、工具调用顺序。
+- [ ] 相图/极限环：轴范围由轨迹包围盒决定（不照搬文献示意图），完整闭环不贴边/不出框；`read_image`/`present` 自检并以 `artifacts/phase_bbox.json` 记录 bbox 与闭合间隙。
 - [ ] 最终答复结构：结论 → 模型 → 证据与参数 → 验证 → 局限 → 下一步；给报告与关键图路径。
 
 ## 2. 何时问人（`ask_user_question`）

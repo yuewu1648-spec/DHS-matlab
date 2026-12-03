@@ -3,6 +3,8 @@ function p = phase3d(mOrSpec, res, opts)
 %   p = bma.plot.phase3d(m, res, opts)
 % opts.x/opts.y/opts.z 指定轴；默认前三个 species/outputs。支持 species id，
 % 不只 outputs。返回相对路径（与 bma.plot.phase 一致）。
+% 轴范围由数据包围盒决定；opts.xlim/ylim/zlim 若会切到轨迹会自动扩展
+% （opts.allow_clip=true 可保留为局部放大）。
 if nargin < 3 || isempty(opts)
     opts = struct();
 end
@@ -44,6 +46,43 @@ plot3(x(c0:end), y(c0:end), z(c0:end), '-', 'LineWidth', 2.4, 'Color', [0.12 0.4
 plot3(x(1), y(1), z(1), 'o', 'MarkerSize', 7, 'MarkerFaceColor', [0.2 0.7 0.3], 'MarkerEdgeColor', 'k');
 plot3(x(end), y(end), z(end), 's', 'MarkerSize', 7, 'MarkerFaceColor', [0.85 0.33 0.20], 'MarkerEdgeColor', 'k');
 hold off; grid on; view(3);
+ax = gca();
+lim = bma.plot.phaseLimits(x, y, opts);
+zr = bma.plot.internal.paddedRange(z, lim.pad);
+zExpanded = false;
+zreq = [];
+if isfield(opts, 'zlim') && ~isempty(opts.zlim)
+    zreq = double(opts.zlim(:).');
+end
+if numel(zreq) == 2 && all(isfinite(zreq))
+    if zreq(1) > zreq(2)
+        zreq = fliplr(zreq);
+    end
+    allowClip = false;
+    if isfield(opts, 'allow_clip') && ~isempty(opts.allow_clip)
+        allowClip = logical(opts.allow_clip);
+    end
+    if allowClip
+        zr = zreq;
+    else
+        tol = 1e-9 * max(1, max(z) - min(z));
+        if zreq(1) <= min(z) + tol && zreq(2) >= max(z) - tol
+            zr = zreq;
+        else
+            zr = [min(zr(1), zreq(1)), max(zr(2), zreq(2))];
+            zExpanded = true;
+        end
+    end
+end
+if lim.expanded
+    warning('bma:plot:axisExpanded', '%s', lim.note);
+elseif zExpanded
+    warning('bma:plot:axisExpanded', ...
+        '请求的 zlim 会切掉轨迹，已按数据包围盒扩展：z=[%.6g, %.6g]。', zr(1), zr(2));
+end
+xlim(ax, lim.xlim);
+ylim(ax, lim.ylim);
+zlim(ax, zr);
 xlabel(labelOf(m, xId), 'Interpreter', 'none');
 ylabel(labelOf(m, yId), 'Interpreter', 'none');
 zlabel(labelOf(m, zId), 'Interpreter', 'none');

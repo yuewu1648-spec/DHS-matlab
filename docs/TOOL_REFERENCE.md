@@ -237,3 +237,11 @@ DSH agent 通过 25 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 - 新增 `bma_evidence_check`（RPC `evidence.check`）：读 `<run_dir>/literature/<doc>/text.txt` 与 `<run_dir>/blind/refs/<id>/text.txt`，对 `parameters[].evidence[]` 与顶层 `evidence[]` 中 `type=measured|estimated` 的 quote 做逐字核验（空白/引号/连字符归一化）。
 - 返回 `checked/verified/missing/skipped/invalid` 与逐条 `status`（`verified|not_found|too_short|invalid|skipped`）、`doc_id`、`text_path`、`suggestion`；`assumed`/`fitted` 跳过，不伪造核验结论。
 - 不新增错误码；spec 无效时仍由 `bma_model_validate` 报 `BMA_SPEC_INVALID`/`BMA_EVIDENCE_INVALID`。兼容：MINOR，新增工具，旧工具名/参数/返回不变。
+
+## 1.4.2 相图轴范围守卫（极限环不被裁剪）
+
+- `bma.plot.phase` / `bma.plot.phase3d` 的轴范围改由数值轨迹包围盒决定（默认 4% 边距）；完整的极限环不会再因为手写 `axis([...])`/文献示意图刻度被切成两条开口弧。
+- 新增 `bma.plot.phaseLimits(x, y, opts)`：返回 `xlim/ylim/axis/data_bbox/requested/expanded/note`。`opts.xlim/ylim` 是期望范围（如与文献同轴），若会切到轨迹则自动扩到数据包围盒并置 `expanded=true`；确实要局部放大时传 `opts.allow_clip=true`。
+- `bma.plot.phase` 触发扩展时发 `bma:plot:axisExpanded` 警告；`phase3d` 同理（`zlim`）。
+- 工作流/G9 硬规则：相图轴取数据包围盒，不照搬文献示意图刻度；同轴对照面板必须注明可能截断；交付前 `read_image` 自检闭环并把 bbox/闭合间隙写入 `artifacts/phase_bbox.json`。
+- 回归：`matlab/tests/test_plot_outputs.m`（裁剪请求扩展、`allow_clip`、默认留边、精确覆盖保留）。

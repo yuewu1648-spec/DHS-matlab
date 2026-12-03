@@ -6,6 +6,11 @@ function p = phase(mOrSpec, res, opts)
 % opts.name / opts.work_dir 控制产物。对周期/极限环模型，默认把后段
 % （另一个周期）加粗，便于在相图上直接看到闭合环；opts.limit_cycle=false
 % 可关闭。opts.transient_fraction 控制丢弃的前段比例（默认 0.4）。
+%
+% 轴范围由数据包围盒决定（默认留 4% 边距），完整的极限环不会被坐标轴
+% 切掉。opts.xlim / opts.ylim 可给期望范围（例如与文献图同轴），若会切到
+% 轨迹则自动扩展到数据包围盒并给出 bma:plot:axisExpanded 警告；确实要
+% 局部放大时传 opts.allow_clip=true。
 
 if nargin < 3 || isempty(opts)
     opts = struct();
@@ -75,6 +80,15 @@ plot(x(end), y(end), 's', 'MarkerSize', 7, 'MarkerFaceColor', [0.85 0.33 0.20], 
     'MarkerEdgeColor', 'k');
 hold off
 grid on
+% Axis guard: a limit cycle must never be cut by the frame. Limits come from
+% the plotted data; a requested (literature) range is widened when it clips.
+ax = gca();
+lim = bma.plot.phaseLimits(x, y, opts);
+if lim.expanded
+    warning('bma:plot:axisExpanded', '%s', lim.note);
+end
+xlim(ax, lim.xlim);
+ylim(ax, lim.ylim);
 xlabel(labelOf(spec, xId), 'Interpreter', 'none');
 ylabel(labelOf(spec, yId), 'Interpreter', 'none');
 title(sprintf('相平面：%s vs %s（%s）', yId, xId, cycleLabel), 'Interpreter', 'none');

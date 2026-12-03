@@ -27,10 +27,10 @@
 | G5 校验 | `bma_model_validate` 必过；valid=true 后逐条处理 warnings | 带着结构错误/证据缺口往下算 |
 | G6 结构 | `bma_model_analyze`（仅 ODE/MOL；2D/3D 原生 PDE 用 probes/field_stats） | 模型自相矛盾（守恒破坏、无稳态、量纲错）；符号求解卡死 |
 | G6.5 求解器前置 | 写任何自写求解循环前做 A2 雅可比方向导数 + A3 方程残差验收，写入 `solver_preflight.json` | 未验证 J 就写 Newton；用 `||u_new-u||` 当收敛；钳位后不重算残差 |
-| G7 仿真 | 1D/需 fit → `bma_model_simulate(_cases)`；真正 2D/3D/非规则几何且预算允许 → `bma_pde_simulate`（PDE Toolbox，不转 ODE）；条件对齐文献图；经典形式优先（极限环相图/剂量响应/双稳/酶 v-S/时空场） | 不复现文献现象就硬拟合；2D/3D 强行 MOL 或超 max_dof 盲目重跑；用通用图冒充文献图/经典图 |
+| G7 仿真 | 1D/需 fit → `bma_model_simulate(_cases)`；真正 2D/3D/非规则几何且预算允许 → `bma_pde_simulate`（PDE Toolbox，不转 ODE）；条件对齐文献图；经典形式优先（极限环相图/剂量响应/双稳/酶 v-S/时空场）；相图轴取数值轨迹包围盒（`bma.plot.phaseLimits`），完整闭环不裁剪 | 不复现文献现象就硬拟合；2D/3D 强行 MOL 或超 max_dof 盲目重跑；用通用图冒充文献图/经典图；照搬文献示意图轴范围把极限环切成开口弧 |
 | G7.5 数据门（G8 前置，skill 层） | 拟合前核对时间/输出单位、单调/NaN、数据来源（measured/digitized/synthetic）→ `artifacts/data_manifest.json` | 单位错位导致静默错拟合；把 digitized 数据当独立验证 |
 | G8 参数 | `bma_model_fit` + `identifiability` + `sensitivity`（超时先取消） | 过拟合；不可辨识参数给假 CI；重任务拖死会话 |
-| G9 交付 | `validate_fit`/`model_selection`/`report_build`/`codegen`/`artifact_import`；报告含“文献图复现”矩阵（成功+失败 panel）与验证强度①/②/③ | 无验证、无对比、无复现；把同数据拟合称为验证；报告依赖外部绝对路径；只报成功的图 |
+| G9 交付 | `validate_fit`/`model_selection`/`report_build`/`codegen`/`artifact_import`；报告含“文献图复现”矩阵（成功+失败 panel）与验证强度①/②/③；相图交付前 `read_image` 自检闭环、写 `artifacts/phase_bbox.json` | 无验证、无对比、无复现；把同数据拟合称为验证；报告依赖外部绝对路径；只报成功的图；相图被轴切掉只在报告里解释 |
 
 ### 2.1 计算不可行时的豁免（0.5.0）
 

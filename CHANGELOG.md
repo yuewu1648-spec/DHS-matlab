@@ -4,6 +4,26 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.4.2] - 2026-12-03
+
+**相图轴范围守卫：极限环不再被坐标轴剪成两条开口弧。**
+
+### Added
+- `bma.plot.phaseLimits(x, y, opts)`：按数值轨迹包围盒计算相图轴范围（默认 4% 边距），返回 `xlim/ylim/axis/data_bbox/requested/expanded/clipped/note`。`opts.xlim/ylim` 若会切掉轨迹则自动扩展到数据包围盒；`opts.allow_clip=true` 保留请求范围（仅用于显式局部放大）。
+- `bma.plot.internal.paddedRange`：有限值 min/max + 比例留边，退化区间（常数序列）回退到 5% 量级。
+
+### Changed
+- `bma.plot.phase` / `bma.plot.phase3d` 接入轴守卫：轴范围不再依赖 MATLAB 默认自动缩放或手写 `axis([...])`；被文献示意图刻度裁剪的请求范围会被扩展并发 `bma:plot:axisExpanded` 警告。`phase3d` 新增 `zlim`。
+- G7/G9 工作流、`bio-model-report`、`definition-of-done` 与 preset：相图/极限环轴一律取数值轨迹包围盒（`bma.plot.phaseLimits`、`axis padded` 或 min/max×1.04），不照搬文献示意图刻度；同轴对照面板必须注明可能截断；交付前逐张 `read_image` 自检闭环，把 bbox 与闭合间隙写入 `artifacts/phase_bbox.json`。
+- `docs/TOOL_REFERENCE.md`（新增 1.4.2 节）、`docs/MODELING_METHODOLOGY.md`（G7/G9 行）同步。
+
+### Tests
+- `matlab/tests/test_plot_outputs.m`：裁剪请求自动扩展、`allow_clip` 原样保留、默认留边、覆盖数据的精确范围不被改写；`bma.plot.phase` 在请求裁剪时发 `bma:plot:axisExpanded` 并正常出图。
+
+### Notes
+- 无 `bma_*` 工具名/必填参数变化；`bma.modelSpec.v1` 不变。
+- 典型根因：文献相图注明 not to scale，agent 按图目测把轴截在 R≤130，而数值轨迹到 R≈883；闭合环被切成开口曲线。轴改由数据包围盒决定后不再复现。
+
 ## [1.4.1] - 2026-12-03
 
 ### Changed
