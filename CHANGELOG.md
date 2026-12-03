@@ -4,6 +4,19 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [0.22.0] - 2026-12-03
+
+### Added
+- **运行摘要（digest）**：`pybma/report.py` 产出 `pybma.digest.v1` JSON + 同名 Markdown；
+  后者可直接作为 `bma_report_build` 的 `extra_sections_json`，报告附录不必再起 MATLAB 扫目录。
+- `pybma run --digest out/digest.json`：批次结束自动写摘要（任务表 / p50 / 最慢三个 / 失败清单 / 工作区 run 表）。
+- `pybma report --journal ... [--work-dir ...]`：事后从台账重建摘要，不启动 MATLAB。
+
+### Notes
+- 失败任务单列一节并保留错误码，不隐藏、不美化；缺失字段写"未记录"而不是填默认值。
+- 无 `bma_*` 工具面变化，`bma.modelSpec.v1` 不变，MATLAB 代码零改动。
+- 单测 27 个（新增 digest 构建与台账重建 2 组）。
+
 ## [0.21.0] - 2026-12-03
 
 ### Added

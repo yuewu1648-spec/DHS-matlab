@@ -91,6 +91,7 @@
 - **0.18.1（fit time_unit，PATCH）**：`bma_model_fit` 的 `options.time_unit` 真正生效（`bma.fit.timeFactor` 换算到 `spec.time.unit`）；未传时仍按 spec 单位解释时间列；fitResult 只增 `data` provenance 字段；`bma.modelSpec.v1` 不变。
 - **0.18.2（workflow 重组 + resolveModel 修复，PATCH）**：`bio-modeling-workflow` 去掉版本节、按当前行为合并；`bma.fit.resolveModel` 改用 `which` 解析 `bma.model.build`，直接传 spec 可用；无工具/spec schema 变化。
 - **0.18.3（skill 去版本化收尾，PATCH）**：`matlab-modeling-troubleshooting`/`bio-model-report`/`model-fit-identifiability` 去掉版本追加节并按当前行为重组；无工具/spec schema 变化。
+- **0.22.0（运行摘要，MINOR）**：新增 pybma/report.py（pybma.digest.v1 JSON + Markdown）与 pybma report 子命令、un --digest；Markdown 可直接作 ma_report_build 的 extra_sections_json；MATLAB 代码、ma_* 工具面与 ma.modelSpec.v1 不变。
 - **0.21.0（pybma 冷启动校准，MINOR）**：新增 pybma calibrate（分层抽样填充耗时台账）与 pybma run --auto-n（按 plateau 自动选并发度）；cli 内部重构出 _load_tasks/_stratified_sample/_execute（行为不变）；MATLAB 代码、ma_* 工具面与 ma.modelSpec.v1 不变。
  记录在 un 输出中（只增字段）。
 - **0.20.0（pybma 自适应派发，MINOR）**：新增 `pybma/schedule.py`（`CostModel`/`lpt_order`/`makespan`/`plan_batch`）与 `pybma plan --tasks` / `pybma run --adaptive`；`journal` 记录增加 `method`/`params_key`（只增字段）；MATLAB 代码、`bma_*` 工具面与 `bma.modelSpec.v1` 不变。

@@ -1,4 +1,4 @@
-﻿"""命令行入口：``python -m pybma <command>``。
+"""命令行入口：``python -m pybma <command>``。
 
     pybma doctor  --work-dir W            启动并体检一台服务器
     pybma call    METHOD --params '{".."}' 直接发一次 RPC
@@ -22,6 +22,7 @@ from .errors import BmaError
 from .journal import Journal
 from .pool import MatlabPool
 from .protocol import kill_tree, pid_alive, read_json
+from .report import build_digest, build_digest_from_journal, to_markdown, write_digest
 from .schedule import CostModel, lpt_order, params_key, plan_batch
 from .sysinfo import recommend_workers
 from .tasks import Task, run_task, summarize
@@ -270,15 +271,31 @@ def cmd_run(args) -> int:
         n = _auto_n(tasks, journal_path, args)
 
     results = _execute(tasks, n, args, journal)
+    digest_paths = None
+    if getattr(args, "digest", ""):
+        runs = list_runs(args.work_root) if Path(args.work_root).exists() else []
+        dg = build_digest(results, work_dir=args.work_dir, n_workers=n)
+        digest_paths = write_digest(dg, to_markdown(dg, runs), args.digest)
     _dump(
         {
             "ok": all(r.ok for r in results),
             "n_workers": n,
             "summary": summarize(results),
+            "digest": digest_paths,
             "results": [r.to_dict() for r in results],
         }
     )
     return 0 if all(r.ok for r in results) else 1
+
+
+def cmd_report(args) -> int:
+    """从台账重建 digest（JSON + 可直接喂给 bma_report_build 的 Markdown）。"""
+    dg = build_digest_from_journal(args.journal, args.work_dir)
+    runs = list_runs(args.work_dir) if args.work_dir else []
+    out = args.out or str(Path(args.journal).with_suffix(".digest.json"))
+    paths = write_digest(dg, to_markdown(dg, runs), out)
+    _dump({"ok": True, **paths, "n_tasks": dg["n_tasks"], "n_failed": dg["n_failed"]})
+    return 0
 
 
 def cmd_calibrate(args) -> int:
@@ -461,6 +478,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--adaptive", action="store_true", help="按历史耗时降序派发（LPT）")
     r.add_argument("--auto-n", action="store_true", help="按台账预测的 plateau 点自动选并发度")
     r.add_argument("--max-workers", type=int, default=4, help="--auto-n 的上限")
+    r.add_argument("--digest", default="", help="写运行摘要 JSON + 同名 .md")
     r.add_argument("--journal", default="", help="台账路径（默认 <work-root>/.pybma-journal.jsonl）")
     r.set_defaults(func=cmd_run)
 
@@ -473,6 +491,12 @@ def build_parser() -> argparse.ArgumentParser:
     cal.add_argument("--journal", default="")
     cal.add_argument("--stop-after", action="store_true")
     cal.set_defaults(func=cmd_calibrate)
+
+    rep = sp.add_parser("report", help="从台账重建 digest（JSON + 报告附录 Markdown）")
+    rep.add_argument("--journal", required=True)
+    rep.add_argument("--work-dir", default="")
+    rep.add_argument("--out", default="")
+    rep.set_defaults(func=cmd_report)
 
     pl = sp.add_parser("plan", help="按内存或按任务清单推荐并发度/派发顺序")
     pl.add_argument("--reserve", type=float, default=4.0, help="为系统预留的 GB")

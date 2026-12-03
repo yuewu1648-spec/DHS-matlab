@@ -224,6 +224,41 @@ pybma plan      tasks.json --history .pybma-run/.pybma-journal.jsonl
 pybma run       tasks.json --work-root .pybma-run --auto-n --max-workers 4
 ```
 
+## 运行摘要进入交付物
+
+编排层的证据要能进报告，而不是烂在日志里。`pybma/report.py` 输出两件东西：
+
+- `digest.json`：`schema=pybma.digest.v1`，含任务表（名称/方法/状态/耗时/尝试次数/错误码）、
+  成功/失败计数、p50/max、最慢三个、失败清单；
+- 同名 `.md`：**可以直接作为 `bma_report_build` 的 `extra_sections_json` 输入**（它接受 Markdown 文件路径），
+  所以报告附录里的"编排与运行证据"不需要再起 MATLAB 扫目录。
+
+```bash
+pybma run tasks.json --n 2 --digest out/digest.json        # 跑完自动写 JSON + MD
+pybma report --journal .pybma-run/.pybma-journal.jsonl \
+             --work-dir /path/to/work --out out/digest.json   # 事后重建，不启动 MATLAB
+```
+
+生成的附录长这样（真实输出，含失败任务）：
+
+```
+## 编排与运行证据（pybma）
+- 任务 3 个：成功 2，失败 1；并发度未记录。
+- 单次调用耗时（成功任务）：p50 24.67 s，最长 24.67 s，合计 30.63 s。
+| 任务 | 方法 | 状态 | 耗时 (s) | 尝试 |
+| e1_action_potential | model.simulate | OK | 5.96 | 1 |
+| enzyme_fit | fit.estimate | OK | 24.67 | 1 |
+| goodwin_fit | fit.estimate | TIMEOUT | 0.00 | 1 |
+### 失败任务（未隐藏）
+- goodwin_fit（fit.estimate）：JOURNAL_FAILED
+```
+
+三条设计约束：
+
+1. **失败不隐藏**：失败任务单列一节，带错误码；`n_failed` 直接进 JSON。
+2. **不推断**：只搬运台账/产物里已有的事实，不重算、不补全；台账缺 `n_workers` 就写"并发度未记录"。
+3. **可重建**：`report` 只读台账与 run 目录，不需要 MATLAB（实测 <0.2 s）。
+
 ## 路线图
 
 - **M0 客户端**（完成）：协议复刻 + CLI + 单测（假服务器线程 + 真子进程杀树）。

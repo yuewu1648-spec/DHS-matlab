@@ -99,6 +99,12 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
 
+## 0.22.0（运行摘要进入交付物）
+
+- `pybma run --digest`：批次结束写 `pybma.digest.v1` JSON + 同名 Markdown。
+- 该 Markdown 可直接作为 `bma_report_build` 的 `extra_sections_json`，报告附录含任务表、p50、最慢三个、失败清单。
+- `pybma report --journal ...` 可事后重建，不启动 MATLAB。
+
 ## 0.21.0（冷启动：先测再排，而不是猜）
 
 - `pybma calibrate`：分层抽样跑一小批，把真实耗时写进台账。

@@ -1,4 +1,4 @@
-﻿"""pybma 单元测试（不需要 MATLAB）。
+"""pybma 单元测试（不需要 MATLAB）。
 
 用两个假件把真代码路径跑通：
 
@@ -546,6 +546,58 @@ class TestAutoN(unittest.TestCase):
         n = _auto_n(tasks, str(ROOT / ".tmp-tests" / "missing.jsonl"), types.SimpleNamespace(max_workers=4))
         self.assertGreaterEqual(n, 1)
         self.assertLessEqual(n, 4)
+
+
+class TestDigest(unittest.TestCase):
+    def _results(self):
+        from pybma.tasks import Task, TaskResult
+
+        return [
+            TaskResult(ok=True, task=Task("model.simulate", name="sim_a"),
+                       elapsed_ms=5962.0, wall_ms=6000.0, attempts=1, state="OK"),
+            TaskResult(ok=True, task=Task("fit.estimate", name="fit_b"),
+                       elapsed_ms=24672.0, wall_ms=25000.0, attempts=1, state="OK"),
+            TaskResult(ok=False, task=Task("fit.estimate", name="fit_c"),
+                       elapsed_ms=0.0, wall_ms=600000.0, attempts=1, state="TIMEOUT",
+                       error={"code": "BMA_TIMEOUT", "message": "too slow"}),
+        ]
+
+    def test_build_and_markdown(self) -> None:
+        from pybma.report import build_digest, to_markdown
+
+        dg = build_digest(self._results(), work_dir="W", n_workers=2)
+        self.assertEqual(dg["n_tasks"], 3)
+        self.assertEqual(dg["n_ok"], 2)
+        self.assertEqual(dg["n_failed"], 1)
+        self.assertEqual(dg["slowest"][0]["name"], "fit_b")
+        self.assertEqual(dg["by_state"], {"OK": 2, "TIMEOUT": 1})
+
+        md = to_markdown(dg, runs=[{"run_id": "r1", "models": ["m"], "fits": [], "report": True, "size_mb": 1.2}])
+        self.assertIn("成功 2，失败 1", md)
+        self.assertIn("2 个工作区", md)
+        self.assertIn("### 失败任务（未隐藏）", md)
+        self.assertIn("BMA_TIMEOUT", md)
+        self.assertIn("| r1 | m |", md)
+
+    def test_from_journal_roundtrip(self) -> None:
+        from pybma.report import build_digest_from_journal, write_digest, to_markdown
+
+        path = ROOT / ".tmp-tests" / f"rpt-{os.getpid()}-{id(self)}" / "j.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = [
+            {"name": "a", "method": "m", "ok": True, "state": "OK", "elapsed_ms": 1000, "attempts": 1},
+            {"name": "b", "method": "m", "ok": False, "state": "FAILED", "elapsed_ms": 0, "attempts": 2},
+        ]
+        path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        dg = build_digest_from_journal(path, work_dir=None)
+        self.assertEqual((dg["n_ok"], dg["n_failed"]), (1, 1))
+        self.assertIn("并发度未记录", to_markdown(dg))
+
+        out = path.parent / "digest.json"
+        paths = write_digest(dg, to_markdown(dg), out)
+        self.assertTrue(Path(paths["json"]).is_file())
+        self.assertTrue(Path(paths["markdown"]).is_file())
+        self.assertEqual(json.loads(Path(paths["json"]).read_text(encoding="utf-8"))["n_tasks"], 2)
 
 
 if __name__ == "__main__":
