@@ -441,5 +441,56 @@ class TestJournalAndPlan(unittest.TestCase):
         self.assertEqual(res.task.label(), "t1")
 
 
+class TestSchedule(unittest.TestCase):
+    def test_makespan_list_scheduling(self) -> None:
+        from pybma.schedule import makespan
+
+        self.assertEqual(makespan([3, 1, 2], 2), 3.0)      # A:3  B:1→3
+        self.assertEqual(makespan([5], 4), 5.0)
+        self.assertEqual(makespan([1, 1, 1, 1], 2), 2.0)
+        self.assertEqual(makespan([], 3), 0.0)
+
+    def test_cost_model_fallbacks(self) -> None:
+        from pybma.schedule import CostModel, DEFAULT_MS
+
+        model = CostModel()
+        self.assertEqual(model.predict("m", "k")[1], "default")
+        self.assertEqual(model.predict("m", "k")[0], DEFAULT_MS)
+
+        model.observe("m", "k1", 1000)
+        model.observe("m", "k1", 3000)
+        self.assertEqual(model.predict("m", "k1"), (2000.0, "exact"))
+        self.assertEqual(model.predict("m", "other")[1], "method-median")
+        self.assertEqual(model.predict("n", "x")[1], "global-median")
+
+    def test_lpt_order_is_descending_and_stable(self) -> None:
+        from pybma.schedule import CostModel, lpt_order
+
+        model = CostModel()
+        model.by_method = {"slow": [100.0], "fast": [1.0], "mid": [10.0]}
+        tasks = [
+            Task(method="fast", name="f1"),
+            Task(method="slow", name="s1"),
+            Task(method="mid", name="m1"),
+            Task(method="fast", name="f2"),
+        ]
+        names = [t.label() for t in lpt_order(tasks, model)]
+        self.assertEqual(names, ["s1", "m1", "f1", "f2"], "长的先派，同耗时保持原序")
+
+    def test_plan_batch_plateau_and_best_n(self) -> None:
+        from pybma.schedule import CostModel, plan_batch
+
+        model = CostModel()
+        model.by_method = {"long": [163_000.0], "s": [4_000.0], "m": [29_000.0]}
+        tasks = [Task(method="s"), Task(method="m"), Task(method="long")]
+        out = plan_batch(tasks, model, n_max=4)
+        self.assertEqual(out["n_tasks"], 3)
+        self.assertEqual(out["table"][0]["lpt_makespan_s"], 196.0)   # n=1 全串行
+        # n=2 起被 163 s 的长任务封顶
+        self.assertAlmostEqual(out["table"][1]["lpt_makespan_s"], 163.0, places=1)
+        self.assertEqual(out["best_n"], 2)
+        self.assertEqual(out["plateau_n"], 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

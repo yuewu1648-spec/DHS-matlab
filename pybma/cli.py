@@ -22,6 +22,7 @@ from .errors import BmaError
 from .journal import Journal
 from .pool import MatlabPool
 from .protocol import kill_tree, pid_alive, read_json
+from .schedule import CostModel, lpt_order, params_key, plan_batch
 from .sysinfo import recommend_workers
 from .tasks import Task, run_task, summarize
 from .telemetry import EventLog
@@ -176,6 +177,10 @@ def cmd_run(args) -> int:
     ]
     journal_path = args.journal or str(Path(args.work_root) / ".pybma-journal.jsonl")
     journal = Journal(journal_path)
+    if getattr(args, "adaptive", False) and len(tasks) > 1:
+        model = CostModel.from_jsonl([journal_path])
+        tasks = lpt_order(tasks, model)
+        print(f"[adaptive] 按历史耗时降序派发（已知样本 {len(model.global_samples)}）", file=sys.stderr)
     if args.resume and journal is not None:
         names = [t.label() for t in tasks]
         keep = set(journal.pending(names))
@@ -199,8 +204,7 @@ def cmd_run(args) -> int:
                 res = fut.result()
                 results.append(res)
                 if journal is not None:
-                    journal.record(res.task.label(), res.ok, state=res.state,
-                                   elapsed_ms=round(res.elapsed_ms, 1), attempts=res.attempts)
+                    journal.record(res.task.label(), res.ok, method=res.task.method, params_key=params_key(res.task.params), state=res.state, elapsed_ms=round(res.elapsed_ms, 1), attempts=res.attempts)
         finally:
             pool.close(stop_servers=args.stop_after)
     else:
@@ -210,8 +214,7 @@ def cmd_run(args) -> int:
                 res = run_task(client, t)
                 results.append(res)
                 if journal is not None:
-                    journal.record(res.task.label(), res.ok, state=res.state,
-                                   elapsed_ms=round(res.elapsed_ms, 1), attempts=res.attempts)
+                    journal.record(res.task.label(), res.ok, method=res.task.method, params_key=params_key(res.task.params), state=res.state, elapsed_ms=round(res.elapsed_ms, 1), attempts=res.attempts)
         finally:
             if args.stop_after:
                 client.stop()
@@ -227,6 +230,25 @@ def cmd_run(args) -> int:
 
 
 def cmd_plan(args) -> int:
+    # 带任务清单：按历史耗时预测完工时间，比较 n=1..N 与 FIFO/LPT
+    if getattr(args, "tasks", ""):
+        raw = json.loads(Path(args.tasks).read_text(encoding="utf-8-sig"))
+        tasks = [
+            Task(
+                method=t["method"],
+                params=t.get("params") or {},
+                name=t.get("name", f"{t['method']}#{i}"),
+                timeout_s=t.get("timeout_s"),
+            )
+            for i, t in enumerate(raw)
+        ]
+        history = args.history or [str(Path(args.work_root) / ".pybma-journal.jsonl")]
+        model = CostModel.from_jsonl(history)
+        out = plan_batch(tasks, model, n_max=args.n_max)
+        out.update({"ok": True, "cost_model": model.coverage(), "history": [str(h) for h in history]})
+        _dump(out)
+        return 0
+
     info = recommend_workers(
         reserve_gb=args.reserve,
         per_worker_gb=args.per_worker,
@@ -356,14 +378,19 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--work-root", default="./.pybma-run")
     r.add_argument("--stop-after", action="store_true")
     r.add_argument("--resume", action="store_true", help="跳过台账里已成功的任务（需 name 稳定）")
+    r.add_argument("--adaptive", action="store_true", help="按历史耗时降序派发（LPT）")
     r.add_argument("--journal", default="", help="台账路径（默认 <work-root>/.pybma-journal.jsonl）")
     r.set_defaults(func=cmd_run)
 
-    pl = sp.add_parser("plan", help="按可用内存推荐并发度")
+    pl = sp.add_parser("plan", help="按内存或按任务清单推荐并发度/派发顺序")
     pl.add_argument("--reserve", type=float, default=4.0, help="为系统预留的 GB")
     pl.add_argument("--per-worker", type=float, default=3.0, help="每个 MATLAB 约占用 GB")
     pl.add_argument("--cap", type=int, default=8)
     pl.add_argument("--available", type=float, default=None, help="覆盖可用内存（GB，测试用）")
+    pl.add_argument("--tasks", default="", help="任务清单 JSON：预测 n 与 FIFO/LPT 完工时间")
+    pl.add_argument("--history", action="append", default=None, help="历史台账 JSONL（可重复）")
+    pl.add_argument("--n-max", type=int, default=8)
+    pl.add_argument("--work-root", default="./.pybma-run", help="默认台账位置")
     pl.set_defaults(func=cmd_plan)
 
     rp = sp.add_parser("reap", help="回收 work_root 下残留的 MATLAB 服务器")

@@ -4,6 +4,26 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [0.20.0] - 2026-12-03
+
+### Added
+- **pybma 自适应派发**（`pybma/schedule.py`）：从历史台账学每个任务的耗时，按 LPT（最长优先）派发，
+  并预测不同 worker 数下的完工时间。
+  - `CostModel` 三级回退：精确参数签名 → 同方法中位数 → 全局中位数 → 默认 5 s；
+  - `lpt_order` / `makespan`（堆模拟"空闲 worker 取下一个任务"）/ `plan_batch`（n=1..N 的 FIFO vs LPT 表 + plateau 判定）；
+  - CLI：`pybma plan --tasks tasks.json [--history ...]`、`pybma run --adaptive`；
+  - 台账 `journal` 增加 `method` / `params_key` 字段，使历史可复用于预测。
+
+### Measured（用 0.19.0 拟合基准的真实耗时做预测）
+- 长任务排在最后时（n=2）：FIFO **185.44 s** → LPT **163.15 s**（省 22.3 s，12%）；
+- **2 个 worker + LPT 达到 4 个 worker + FIFO 的完工时间**（163.15 s），即少占 2 个 MATLAB 进程（3–6 GB）；
+- 该批次 `plateau_n=2`：再多开 worker 对完工时间零收益，只多占内存。
+
+### Notes
+- 预测基于历史台账；首次运行只有默认值。输出里对每条预测标注 `basis`
+  （`exact` / `method-median` / `global-median` / `default`），不把预测当实测。
+- 无 `bma_*` 工具面变化，`bma.modelSpec.v1` 不变，MATLAB 代码零改动。
+
 ## [0.19.0] - 2026-12-03
 
 ### Added

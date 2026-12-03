@@ -99,6 +99,12 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
 
+## 0.20.0（pybma 自适应派发：先预测，再决定开几个 worker）
+
+- `pybma/schedule.py`：从历史台账学任务耗时（精确签名 → 同方法中位数 → 全局中位数 → 默认），按 LPT 派发。
+- `pybma plan --tasks tasks.json` 给出 n=1..N 的 FIFO/LPT 预测完工时间与 plateau 点。
+- 实测预测：长任务排最后时 n=2，FIFO 185.4 s → LPT 163.2 s；**2 worker + LPT = 4 worker + FIFO**，少占 2 个 MATLAB。
+
 ## 0.19.0（pybma 编排层：Python 客户端 + 并发池 + 产物索引）
 
 - MATLAB 内核外新增 **Python 编排层**：文件协议客户端、N 工作区并发池、任务重试/预算、run 索引与遥测；**MATLAB 侧零改动**。

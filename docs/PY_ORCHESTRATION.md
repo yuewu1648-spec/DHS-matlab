@@ -166,6 +166,33 @@ Amdahl 上界是 `219/163 ≈ 1.34×`，实测 1.29× 已经贴着上限。
 这不是假想需求：我自己在测试时删掉了工作区却没停服务器，留下 2 个 MATLAB 进程占着 6 GB；
 `reap --dry-run` 先看，再真杀，实测 `found=1 killed=true`，之后进程归零。
 
+## 自适应派发：先预测，再决定开几个 worker
+
+前两组实测给出的教训是**"池化对均衡批任务有效，对长尾任务几乎无效"**，所以调度不能靠拍脑袋。
+`pybma/schedule.py` 做三件事：
+
+1. **学耗时**：从台账（JSONL）读历史，三级回退——精确参数签名 → 同方法中位数 → 全局中位数 → 默认 5 s；
+   每条预测都带 `basis` 字段，明确"这条估计有多可信"。
+2. **排顺序**：LPT（最长优先），让长任务尽早占住 worker。
+3. **算完工**：用堆模拟"空闲 worker 取下一个任务"，给出 n=1..N 的 FIFO/LPT 预测完工时间与 plateau 点。
+
+用 0.19.0 拟合基准的真实耗时做预测（4 个任务，goodwin 163 s 排最后）：
+
+| n | FIFO 完工 | LPT 完工 |
+|---|---|---|
+| 1 | 218.78 s | 218.78 s |
+| 2 | 185.44 s | **163.15 s** |
+| 3 | 167.38 s | 163.15 s |
+| 4 | 163.15 s | 163.15 s |
+
+读法：**2 个 worker + LPT 就等于 4 个 worker + FIFO**，少占 2 个 MATLAB（3–6 GB）；
+`plateau_n=2` 说明该批次再多开 worker 只烧内存不省时间。
+
+```bash
+pybma plan --tasks tasks.json --history .pybma-run/.pybma-journal.jsonl --n-max 6
+pybma run  tasks.json --n 2 --adaptive
+```
+
 ## 路线图
 
 - **M0 客户端**（完成）：协议复刻 + CLI + 单测（假服务器线程 + 真子进程杀树）。
