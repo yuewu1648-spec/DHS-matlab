@@ -75,8 +75,10 @@ python -m unittest discover -s tests -v                 # 10 个用例，不需�
 | `pool.py` | N 工作区并发池、轮转调度、`map` / `map_settled` |
 | `tasks.py` | 任务状态机、重试与预算降级、汇总统计 |
 | `artifacts.py` | run 目录索引：扫描 / 摘要 / SQLite（**不启动 MATLAB**） |
+| `sysinfo.py` | 内存探测 + 并发度建议（`n = (可用 − 预留) / 单worker`） |
+| `journal.py` | 任务台账（JSONL），支撑 `run --resume` 断点续跑 |
 | `telemetry.py` | 每任务一行 JSONL：`call.ok` / `call.error` / `call.timeout` |
-| `cli.py` | doctor / call / health / stop / bench / run / runs / digest / index / stats |
+| `cli.py` | doctor / call / health / stop / bench / run / plan / runs / digest / index / stats |
 
 ## 真实工作区验证：随机HH（Fox 1997 随机 Hodgkin-Huxley）
 
@@ -146,6 +148,19 @@ Amdahl 上界是 `219/163 ≈ 1.34×`，实测 1.29× 已经贴着上限。
 | 紧接着一次普通调用 | **18.3 s 惰性重启**并成功返回 `run.list` |
 
 这验证了继承自 bridge 的语义在真实系统里成立：进程死 ≠ 客户端卡死，错误码分类 → 重试策略 → 自动恢复。
+
+## 运维能力：并发度建议与断点续跑
+
+**`pybma plan`** 按内存给建议（实测本机 31.7 GB 总量、当时仅 2 GB 可用 → 建议 1 个 worker；
+若 16 GB 可用 → 建议 4 个）。公式写在输出里，不是黑箱：
+
+```
+(可用 − 4 GB 预留) / 3 GB ≈ n，限制在 [1, 8]
+```
+
+**`pybma run --resume`** 用 JSONL 台账跳过已完成任务。实测：第一次跑 2 个任务全部记录；
+第二次带 `--resume` 直接返回 `n: 0`（跳过 2 个），不再重复启动/调用。
+这对"一次扫描几十个拟合、跑到一半挂了"的场景是必需的——重来一次 goodwin 就是 163 s。
 
 ## 路线图
 

@@ -89,6 +89,23 @@ class MatlabPool:
     ) -> dict:
         return self.submit(method, params, timeout_s=timeout_s, run_dir=run_dir).result()
 
+    def submit_task(self, task):
+        """提交一个 ``tasks.Task``（含重试策略），返回 Future[TaskResult]。"""
+        from .tasks import run_task  # 局部导入，避免循环
+
+        if self._closed:
+            raise RuntimeError("池已关闭")
+        idx = self._slots.get()
+        client = self.clients[idx]
+
+        def _run():
+            try:
+                return run_task(client, task)
+            finally:
+                self._slots.put(idx)
+
+        return self._executor.submit(_run)
+
     # -- 批量 -------------------------------------------------------------
     def map(
         self,

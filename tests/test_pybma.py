@@ -396,5 +396,50 @@ class TestRunDirParam(unittest.TestCase):
             dummy.kill()
 
 
+class TestJournalAndPlan(unittest.TestCase):
+    def test_journal_resume_semantics(self) -> None:
+        from pybma.journal import Journal
+
+        path = ROOT / ".tmp-tests" / f"journal-{os.getpid()}-{id(self)}" / "j.jsonl"
+        j = Journal(path)
+        j.record("a", True, elapsed_ms=1)
+        j.record("b", False, state="TIMEOUT")
+        j.record("b", True, state="OK")  # 后者覆盖前者
+        self.assertEqual(j.completed(), {"a", "b"})
+        self.assertEqual(j.pending(["a", "b", "c"]), ["c"])
+        self.assertEqual(j.latest()["b"]["state"], "OK")
+
+    def test_recommend_workers_math(self) -> None:
+        from pybma.sysinfo import recommend_workers
+
+        self.assertEqual(recommend_workers(available_gb=16)["recommended_workers"], 4)
+        self.assertEqual(recommend_workers(available_gb=2)["recommended_workers"], 1)
+        self.assertEqual(recommend_workers(available_gb=200, cap=8)["recommended_workers"], 8)
+
+    def test_pool_submit_task(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        import queue as queue_mod
+
+        from pybma.pool import MatlabPool
+
+        class OK:
+            def call(self, method, params=None, timeout_s=None, run_dir=None):
+                return {"result": {"ok": True}, "elapsed_ms": 0.5}
+
+        pool = MatlabPool.__new__(MatlabPool)
+        pool.clients = [OK(), OK()]  # type: ignore[list-item]
+        pool._slots = queue_mod.Queue()
+        pool._slots.put(0)
+        pool._slots.put(1)
+        pool._executor = ThreadPoolExecutor(max_workers=2)
+        pool._closed = False
+        pool._lock = threading.Lock()
+
+        res = pool.submit_task(Task(method="m", name="t1")).result()
+        pool.close()
+        self.assertTrue(res.ok)
+        self.assertEqual(res.task.label(), "t1")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
