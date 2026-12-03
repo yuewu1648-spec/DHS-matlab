@@ -1,0 +1,276 @@
+﻿"""命令行入口：``python -m pybma <command>``。
+
+    pybma doctor  --work-dir W            启动并体检一台服务器
+    pybma call    METHOD --params '{".."}' 直接发一次 RPC
+    pybma bench   --work-root R --n 2      串行 vs 并行吞吐对比
+    pybma health  --work-dir W             只读状态
+    pybma stop    --work-dir W             优雅停止
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from . import __version__
+from .client import MatlabClient
+from .errors import BmaError
+from .pool import MatlabPool
+from .tasks import Task, run_task, summarize
+
+
+def _setup_stdout() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except (AttributeError, ValueError):
+            pass
+
+
+def _dump(obj, pretty: bool = True) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=2 if pretty else None, default=str))
+
+
+def _client(args) -> MatlabClient:
+    return MatlabClient(
+        args.work_dir,
+        project_root=args.project_root,
+        server_subdir=args.server_subdir,
+        startup_timeout_s=args.startup_timeout,
+        call_timeout_s=args.timeout,
+        verbose=args.verbose,
+    )
+
+
+# --------------------------------------------------------------------------
+def cmd_doctor(args) -> int:
+    client = _client(args)
+    t0 = time.monotonic()
+    boot_s = None
+    if not client.is_running():
+        if args.no_spawn:
+            _dump({"ok": False, "error": "server absent (--no-spawn)", "health": client.health()})
+            return 2
+        client.ensure_server()
+        boot_s = time.monotonic() - t0
+    else:
+        boot_s = 0.0
+
+    ping = client.call("server.ping", {}, timeout_s=60)
+    info = {}
+    try:
+        info = client.call("server.info", {}, timeout_s=60)["result"] or {}
+    except BmaError as exc:  # info 不可用不影响体检结论
+        info = {"error": exc.to_dict()}
+
+    _dump(
+        {
+            "ok": True,
+            "boot_s": round(boot_s, 2) if boot_s is not None else None,
+            "ping": ping["result"],
+            "info": info,
+            "health": client.health(),
+        }
+    )
+    return 0
+
+
+def cmd_call(args) -> int:
+    params = {}
+    if args.params_file:
+        params = json.loads(Path(args.params_file).read_text(encoding="utf-8-sig"))
+    elif args.params:
+        params = json.loads(args.params)
+    client = _client(args)
+    payload = client.call(args.method, params, timeout_s=args.timeout, run_dir=args.run_dir)
+    _dump({"ok": True, "method": args.method, **payload})
+    return 0
+
+
+def cmd_health(args) -> int:
+    client = _client(args)
+    st = client.health()
+    _dump({"ok": bool(st["running"]), "health": st})
+    return 0 if st["running"] else 2
+
+
+def cmd_stop(args) -> int:
+    client = _client(args)
+    _dump({"ok": True, **client.stop()})
+    return 0
+
+
+def cmd_bench(args) -> int:
+    """先串行再并行，同一批调用，比较墙钟。"""
+    calls = int(args.calls)
+    n = int(args.n)
+    root = Path(args.work_root).resolve()
+    params = {}
+    if getattr(args, "params_file", ""):
+        params = json.loads(Path(args.params_file).read_text(encoding="utf-8-sig"))
+    elif args.params:
+        params = json.loads(args.params)
+
+    pool = MatlabPool(
+        root,
+        n=n,
+        project_root=args.project_root,
+        startup_timeout_s=args.startup_timeout,
+        call_timeout_s=args.timeout,
+    )
+    try:
+        t_boot = time.monotonic()
+        pool.warmup()
+        boot_s = time.monotonic() - t_boot
+
+        # 串行基线：只用第 1 台服务器跑 n*calls 次
+        serial_client = pool.clients[0]
+        t0 = time.monotonic()
+        for _ in range(n * calls):
+            serial_client.call(args.method, params, timeout_s=args.timeout)
+        serial_s = time.monotonic() - t0
+
+        # 并行：n 台并行，各 calls 次
+        t0 = time.monotonic()
+        pool.map(args.method, [params for _ in range(n * calls)], timeout_s=args.timeout)
+        parallel_s = time.monotonic() - t0
+
+        _dump(
+            {
+                "ok": True,
+                "method": args.method,
+                "workers": n,
+                "calls": n * calls,
+                "boot_s": round(boot_s, 2),
+                "serial_s": round(serial_s, 3),
+                "parallel_s": round(parallel_s, 3),
+                "speedup": round(serial_s / parallel_s, 2) if parallel_s > 0 else None,
+                "calls_per_s_serial": round(n * calls / serial_s, 1) if serial_s else None,
+                "calls_per_s_parallel": round(n * calls / parallel_s, 1) if parallel_s else None,
+            }
+        )
+        return 0
+    finally:
+        pool.close(stop_servers=args.stop_after)
+
+
+def cmd_run(args) -> int:
+    """跑一个任务清单（JSON 数组），可选并行。"""
+    spec = json.loads(Path(args.tasks).read_text(encoding="utf-8-sig"))
+    tasks = [
+        Task(
+            method=t["method"],
+            params=t.get("params") or {},
+            name=t.get("name", ""),
+            timeout_s=t.get("timeout_s") or args.timeout,
+        )
+        for t in spec
+    ]
+    if args.n > 1:
+        pool = MatlabPool(
+            Path(args.work_root).resolve(),
+            n=args.n,
+            project_root=args.project_root,
+            startup_timeout_s=args.startup_timeout,
+            call_timeout_s=args.timeout,
+        )
+        try:
+            pool.warmup()
+            results = [run_task(c, t) for c, t in zip(_cycle(pool.clients, len(tasks)), tasks)]
+        finally:
+            pool.close(stop_servers=args.stop_after)
+    else:
+        client = _client(args)
+        results = [run_task(client, t) for t in tasks]
+
+    _dump(
+        {
+            "ok": all(r.ok for r in results),
+            "summary": summarize(results),
+            "results": [r.to_dict() for r in results],
+        }
+    )
+    return 0 if all(r.ok for r in results) else 1
+
+
+def _cycle(items, n):
+    for i in range(n):
+        yield items[i % len(items)]
+
+
+# --------------------------------------------------------------------------
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="pybma", description=f"pybma {__version__} — MATLAB 内核的 Python 编排层")
+    p.add_argument("--version", action="version", version=__version__)
+
+    def common(sp: argparse.ArgumentParser, work_arg: str = "--work-dir") -> None:
+        sp.add_argument(work_arg, dest="work_dir", default=".", help="工作区（服务器绑定到它）")
+        sp.add_argument("--project-root", default=None, help="agent 仓库根（含 matlab/+bma）")
+        sp.add_argument("--server-subdir", default="server")
+        sp.add_argument("--startup-timeout", type=float, default=300.0)
+        sp.add_argument("--timeout", type=float, default=600.0)
+        sp.add_argument("--verbose", action="store_true")
+
+    sp = p.add_subparsers(dest="command", required=True)
+
+    d = sp.add_parser("doctor", help="启动并体检")
+    common(d)
+    d.add_argument("--no-spawn", action="store_true", help="只检查，不启动")
+    d.set_defaults(func=cmd_doctor)
+
+    c = sp.add_parser("call", help="发一次 RPC")
+    common(c)
+    c.add_argument("method")
+    c.add_argument("--params", default="")
+    c.add_argument("--params-file", default="")
+    c.add_argument("--run-dir", default=None)
+    c.set_defaults(func=cmd_call)
+
+    h = sp.add_parser("health", help="只读状态")
+    common(h)
+    h.set_defaults(func=cmd_health)
+
+    s = sp.add_parser("stop", help="停止服务器")
+    common(s)
+    s.set_defaults(func=cmd_stop)
+
+    b = sp.add_parser("bench", help="串行 vs 并行吞吐")
+    b.add_argument("--work-root", default="./.pybma-bench")
+    b.add_argument("--n", type=int, default=2)
+    b.add_argument("--calls", type=int, default=4, help="每台服务器的调用数")
+    b.add_argument("--method", default="server.ping")
+    b.add_argument("--params", default="", help="JSON 参数（对每次调用相同）")
+    b.add_argument("--params-file", default="", help="JSON 参数文件（Windows 下更稳）")
+    b.add_argument("--project-root", default=None)
+    b.add_argument("--startup-timeout", type=float, default=300.0)
+    b.add_argument("--timeout", type=float, default=120.0)
+    b.add_argument("--stop-after", action="store_true")
+    b.set_defaults(func=cmd_bench)
+
+    r = sp.add_parser("run", help="跑任务清单")
+    common(r)
+    r.add_argument("tasks", help="JSON 数组：[{method,params,name,timeout_s}]")
+    r.add_argument("--n", type=int, default=1, help=">1 时用多工作区并行")
+    r.add_argument("--work-root", default="./.pybma-run")
+    r.add_argument("--stop-after", action="store_true")
+    r.set_defaults(func=cmd_run)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    _setup_stdout()
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.func(args))
+    except BmaError as exc:
+        _dump({"ok": False, "error": exc.to_dict()})
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

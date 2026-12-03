@@ -20,3 +20,12 @@ Thumbs.db
 # MATLAB codegen scratch
 slprj/
 *.slxc
+
+# pybma prototype (runtime workspaces)
+/.pybma-w*/
+/.pybma-bench/
+/.pybma-run/
+/tests/.tmp-tests/
+/.tmp-tests/
+__pycache__/
+*.pyc
