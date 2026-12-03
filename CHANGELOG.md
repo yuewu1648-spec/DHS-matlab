@@ -4,6 +4,30 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.2.0] - 2026-12-03
+
+**批量仿真并行：一次调用即可吃满多核。**
+
+### Added
+- `bma_model_simulate_cases` 内部并行：场景彼此独立，用 `parfor` + `parallel.pool.Constant`
+  在**同一个 MATLAB 进程**里并行仿真（每 worker 只 build 一次模型），
+  不再需要 N 个完整 MATLAB 进程（省 1.5–3 GB/进程 与 12–22 s 冷启动）。
+- 新增 `options.parallel = auto|off|N`（默认 auto，上限 8 个 worker，受 PCT 授权约束）。
+- 汇总（写 CSV/图）仍在主进程串行执行，避免并发写同一 `run_dir`。
+- 返回结构新增 `n_workers` 与（回退时的）`parallel_note` 字段。
+
+### Measured（8 个场景，goodwin 模型）
+| 模式 | 耗时 | 说明 |
+|---|---|---|
+| `parallel=off` | 10,093 ms | 1 worker |
+| `parallel=auto` 首次 | 45,657 ms | 含 parpool 冷启动 ~40 s |
+| `parallel=auto` 第二次 | **2,905 ms（3.5×）** | 池已热，8 workers |
+
+### Notes
+- 池随服务器进程驻留：一批冷启动之后，同会话后续批量调用不再付 40 s。
+- 上限 8：每个 worker 是独立进程（约 0.4–0.6 GB），开满 24 个会挤爆内存。
+- 无 `bma_*` 工具名/必填参数变化；`options.parallel` 为新增可选字段。
+
 ## [1.1.1] - 2026-12-03
 
 ### Fixed

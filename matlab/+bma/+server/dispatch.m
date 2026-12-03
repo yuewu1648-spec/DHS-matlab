@@ -320,7 +320,12 @@ switch lower(char(method))
         if isstruct(cases) && ~iscell(cases)
             cases = num2cell(cases);
         end
-        out = simulateCases(m, spec, cases, ctx);
+        optsCase = getFieldDefault(params, 'options', struct());
+        parallelMode = 'auto';
+        if isfield(optsCase, 'parallel') && ~isempty(optsCase.parallel)
+            parallelMode = optsCase.parallel;
+        end
+        out = simulateCases(m, spec, cases, ctx, parallelMode);
         result = out;
 
     case 'fit.estimate'
@@ -726,13 +731,17 @@ if isfield(res, 'warnings') && ~isempty(res.warnings)
 end
 end
 
-function result = simulateCases(m, spec, cases, ctx)
+function result = simulateCases(m, spec, cases, ctx, parallelMode)
+if nargin < 5 || isempty(parallelMode)
+    parallelMode = 'auto';
+end
 result = struct('cases', {{}}, 'comparison_figure', '', ...
     'sim_id', bma.util.newId('cases'));
 figs = {};
 summaries = {};
 resList = {};
 nameList = {};
+caseOptsList = cell(1, numel(cases));
 for k = 1:numel(cases)
     c = cases{k};
     opts = struct();
@@ -746,7 +755,40 @@ for k = 1:numel(cases)
     if isfield(c, 'name')
         opts.scenario_name = c.name;
     end
-    res = callModule('bma.model.simulate', m, opts);
+    caseOptsList{k} = opts; %#ok<AGROW>
+end
+% 场景彼此独立 → 并行仿真。parallel.pool.Constant 让每个 worker 只 build 一次模型；
+% 汇总（写 CSV/图）仍在主进程串行做，避免并发写同一个 run_dir。
+resRaw = cell(1, numel(cases));
+[nW, wNote] = casesWorkers(numel(cases), parallelMode);
+if ~isempty(wNote), result.parallel_note = wNote; end
+if nW > 1
+    try
+        pool = gcp('nocreate');
+        if isempty(pool)
+            parpool('Processes', nW);
+        end
+        cst = parallel.pool.Constant(@() bma.model.build(spec));
+        parfor k = 1:numel(cases)
+            resRaw{k} = bma.model.simulate(cst.Value, caseOptsList{k});
+        end
+        result.n_workers = nW;
+    catch parErr
+        result.parallel_note = sprintf('批量仿真回退串行：%s', parErr.message);
+        for k = 1:numel(cases)
+            resRaw{k} = callModule('bma.model.simulate', m, caseOptsList{k});
+        end
+        result.n_workers = 1;
+    end
+else
+    for k = 1:numel(cases)
+        resRaw{k} = callModule('bma.model.simulate', m, caseOptsList{k});
+    end
+    result.n_workers = 1;
+end
+for k = 1:numel(cases)
+    c = cases{k};
+    res = resRaw{k};
     if isfield(res, 'outputSeries')
         res = rmfield(res, 'outputSeries');
     end
@@ -1140,5 +1182,43 @@ try
     p = char(java.io.File(p).getCanonicalPath());
 catch
     p = char(p);
+end
+end
+
+% -------------------------------------------------------------------------
+function [n, note] = casesWorkers(nCases, mode)
+%CASESWORKERS 批量仿真的并行度：默认 auto（有 PCT 就并行），off 或数字。
+n = 1;
+note = '';
+if nCases < 2
+    return
+end
+if isnumeric(mode) && ~isempty(mode)
+    want = double(mode);
+elseif ischar(mode) || (isstring(mode) && isscalar(mode))
+    mstr = lower(strtrim(char(mode)));
+    if strcmp(mstr, 'off')
+        return
+    end
+    if strcmp(mstr, 'auto')
+        want = nCases;
+    else
+        want = str2double(mstr);
+        if isnan(want), want = nCases; end
+    end
+else
+    want = nCases;
+end
+if ~(want > 1)
+    return
+end
+if license('test', 'Distrib_Computing_Toolbox') ~= 1
+    note = '未授权 Parallel Computing Toolbox：批量仿真串行执行。';
+    return
+end
+% 上限 8：每个 worker 是独立 MATLAB 进程（约 0.4-0.6 GB），开满 24 个会挤爆内存。
+n = max(1, min([round(want), nCases, 8, feature('numcores')]));
+if n < 2
+    n = 1;
 end
 end

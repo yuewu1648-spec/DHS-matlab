@@ -99,6 +99,13 @@ Agent 会按质量门自动执行：文献解析 → 证据抽取 → 知识库�
 - **完整性校验**：`scripts\check_agent.ps1`（版本一致性、MANIFEST、bundle 安装、MATLAB 后端、工具插件冒烟）。
 
 
+## 1.2.0（批量仿真并行：一次调用吃满多核）
+
+- `bma_model_simulate_cases` 用 `parfor` + `parallel.pool.Constant` 在**同一 MATLAB 进程**内并行仿真，
+  不再需要 N 个完整进程（省内存与 12–22 s/台冷启动）。
+- 实测 8 个场景：串行 10.1 s → 并行 **2.9 s（3.5×）**，池热后稳定；冷池首调用 45.7 s（含 ~40 s 建池）。
+- `options.parallel = auto|off|N`（默认 auto，上限 8 worker）；汇总仍串行写盘，避免并发写同一 run_dir。
+
 ## 1.1.0（内核并行：多起点批量化）
 
 - `bma.fit.estimate` 新增 `options.parallel = auto|off|N`（默认 auto）：多起点分批并行，
