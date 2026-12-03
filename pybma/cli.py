@@ -21,6 +21,7 @@ from .client import MatlabClient
 from .errors import BmaError
 from .journal import Journal
 from .pool import MatlabPool
+from .protocol import kill_tree, pid_alive, read_json
 from .sysinfo import recommend_workers
 from .tasks import Task, run_task, summarize
 from .telemetry import EventLog
@@ -236,6 +237,32 @@ def cmd_plan(args) -> int:
     return 0
 
 
+def cmd_reap(args) -> int:
+    """回收 work_root 下所有残留服务器（按 state.json 里的 pid）。
+
+    典型场景：编排器被杀、工作区被删，MATLAB 进程还在（每个占 1.5–3 GB）。
+    """
+    root = Path(args.work_root).resolve()
+    rows = []
+    for st_path in sorted(root.rglob(".bma/*/state.json")):
+        st = read_json(st_path) or {}
+        pid = int(st.get("pid") or 0)
+        alive = bool(pid) and pid_alive(pid)
+        did_kill = False
+        if alive and not args.dry_run:
+            did_kill = kill_tree(pid)
+        rows.append(
+            {
+                "state": str(st_path),
+                "pid": pid or None,
+                "alive": alive,
+                "killed": did_kill,
+            }
+        )
+    _dump({"ok": True, "work_root": str(root), "found": len(rows), "servers": rows})
+    return 0
+
+
 
 # --------------------------------------------------------------------------
 # 纯文件系统命令：不启动 MATLAB
@@ -338,6 +365,11 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--cap", type=int, default=8)
     pl.add_argument("--available", type=float, default=None, help="覆盖可用内存（GB，测试用）")
     pl.set_defaults(func=cmd_plan)
+
+    rp = sp.add_parser("reap", help="回收 work_root 下残留的 MATLAB 服务器")
+    rp.add_argument("--work-root", required=True)
+    rp.add_argument("--dry-run", action="store_true")
+    rp.set_defaults(func=cmd_reap)
 
     # --- 纯文件系统命令（不需要 MATLAB） ---
     rl = sp.add_parser("runs", help="列出 run（不启动 MATLAB）")
