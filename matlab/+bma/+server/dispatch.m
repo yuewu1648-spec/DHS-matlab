@@ -757,9 +757,9 @@ for k = 1:numel(cases)
     end
     caseOptsList{k} = opts; %#ok<AGROW>
 end
-% 场景彼此独立 → 并行仿真。parallel.pool.Constant 让每个 worker 只 build 一次模型；
-% 汇总（写 CSV/图）仍在主进程串行做，避免并发写同一个 run_dir。
-resRaw = cell(1, numel(cases));
+% 场景彼此独立 → 并行仿真。关键优化：worker 内就把结果**打包成小结构**
+% （摘要 + 每物种 min/max/final + 降采样轨迹），只回传几十 KB，而不是整条 20×5001 轨迹。
+packed = cell(1, numel(cases));
 [nW, wNote] = casesWorkers(numel(cases), parallelMode);
 if ~isempty(wNote), result.parallel_note = wNote; end
 if nW > 1
@@ -770,37 +770,39 @@ if nW > 1
         end
         cst = parallel.pool.Constant(@() bma.model.build(spec));
         parfor k = 1:numel(cases)
-            resRaw{k} = bma.model.simulate(cst.Value, caseOptsList{k});
+            resK = bma.model.simulate(cst.Value, caseOptsList{k});
+            packed{k} = packCase(resK, ctx, spec);
         end
         result.n_workers = pool.NumWorkers;   % 报告实际池大小（已有池不重建）
     catch parErr
         result.parallel_note = sprintf('批量仿真回退串行：%s', parErr.message);
         for k = 1:numel(cases)
-            resRaw{k} = callModule('bma.model.simulate', m, caseOptsList{k});
+            resK = callModule('bma.model.simulate', m, caseOptsList{k});
+            packed{k} = packCase(resK, ctx, spec);
         end
         result.n_workers = 1;
     end
 else
     for k = 1:numel(cases)
-        resRaw{k} = callModule('bma.model.simulate', m, caseOptsList{k});
+        resK = callModule('bma.model.simulate', m, caseOptsList{k});
+        packed{k} = packCase(resK, ctx, spec);
     end
     result.n_workers = 1;
 end
+statsList = cell(1, numel(cases));
 for k = 1:numel(cases)
     c = cases{k};
-    res = resRaw{k};
-    if isfield(res, 'outputSeries')
-        res = rmfield(res, 'outputSeries');
-    end
-    s = summarizeSimulation(res, ctx, spec, struct());
+    item = packed{k};
+    s = item.summary;
     if isfield(c, 'name')
         s.name = c.name;
     else
         s.name = sprintf('case_%d', k);
     end
     summaries{end+1} = s; %#ok<AGROW>
-    resList{end+1} = res; %#ok<AGROW>
+    resList{end+1} = item.plot; %#ok<AGROW>
     nameList{end+1} = s.name; %#ok<AGROW>
+    statsList{k} = item.stats;
 end
 result.cases = summaries;
 result.cases_path = '';
@@ -828,12 +830,12 @@ try
         fprintf(fid, '\n');
         for k = 1:numel(summaries)
             s = summaries{k};
-            resK = resList{k};
-            fprintf(fid, '%s,%d', s.name, double(isfield(resK, 'success') && resK.success));
+            st = statsList{k};
+            fprintf(fid, '%s,%d', s.name, double(st.success));
             for q = 1:numel(sp)
-                if isfield(resK, 'Y') && size(resK.Y, 2) >= q
-                    v0 = resK.Y(1, q); vf = resK.Y(end, q);
-                    vmin = min(resK.Y(:, q)); vmax = max(resK.Y(:, q));
+                if numel(st.v0) >= q
+                    v0 = st.v0(q); vf = st.vf(q);
+                    vmin = st.vmin(q); vmax = st.vmax(q);
                 else
                     v0 = NaN; vf = NaN; vmin = NaN; vmax = NaN;
                 end
@@ -1220,5 +1222,40 @@ end
 n = max(1, min([round(want), nCases, feature('numcores')]));
 if n < 2
     n = 1;
+end
+end
+
+% -------------------------------------------------------------------------
+function out = packCase(res, ctx, spec)
+%PACKCASE 在 worker 内把仿真结果压成小结构：摘要 + 每物种统计 + 降采样轨迹。
+%整条轨迹（20 状态 × 5001 点 ≈ 800 KB/例）不回传，否则 24 例要搬 19 MB。
+if isfield(res, 'outputSeries')
+    res = rmfield(res, 'outputSeries');
+end
+out = struct();
+out.summary = summarizeSimulation(res, ctx, spec, struct());
+out.success = isfield(res, 'success') && logical(res.success);
+nSp = 0;
+if isfield(res, 'Y') && ~isempty(res.Y)
+    Y = double(res.Y);
+    nSp = size(Y, 2);
+    out.stats = struct('success', out.success, 'v0', Y(1, :), 'vf', Y(end, :), ...
+        'vmin', min(Y, [], 1), 'vmax', max(Y, [], 1));
+    % 对比图只需要形状：降到 ≤200 点（含首末点），体积 ~25x 更小
+    n = size(Y, 1);
+    if n > 200
+        idx = unique(round(linspace(1, n, 200)));
+    else
+        idx = (1:n).';
+    end
+    plotRes = res;
+    if isfield(res, 't') && numel(res.t) == n
+        plotRes.t = res.t(idx);
+    end
+    plotRes.Y = Y(idx, :);
+    out.plot = plotRes;
+else
+    out.stats = struct('success', out.success, 'v0', [], 'vf', [], 'vmin', [], 'vmax', []);
+    out.plot = struct();
 end
 end

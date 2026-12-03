@@ -4,6 +4,30 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.4.0] - 2026-12-03
+
+**批量仿真回传体积优化：worker 内打包，只回传摘要。**
+
+### Changed
+- `bma_model_simulate_cases` 的并行分支不再把整条轨迹搬回主进程：
+  worker 内完成 `summarizeSimulation` + 每物种 `v0/vf/vmin/vmax` + **降采样（≤200 点）**轨迹，
+  只回传打包结构（约 32 KB/例，原为 ~800 KB/例，体积 **降低 25×**）。
+- 汇总 CSV 改用 worker 回传的统计量（min/max 仍在**全量** Y 上计算，不是降采样后的近似）。
+- 对比图仍用降采样轨迹绘制（形状不变，体积更小）。
+
+### Measured（24 × foxlu 20 状态，8 worker，池热）
+| 版本 | 耗时 | 加速 |
+|---|---|---|
+| 1.3.0（回传整条轨迹） | 9,679 ms | 1.90× |
+| **1.4.0（回传打包摘要）** | **7,074 ms** | **2.34×** |
+
+串行基线 16,587 ms。剩余差距来自 parfor 调度与每例的 `simulate` 固定开销，
+不再是数据传输。
+
+### Notes
+- 对比图基于 ≤200 点降采样；要看细节请用单场景 `bma_model_simulate` 的完整轨迹。
+- 无 `bma_*` 工具名/必填参数变化，`bma.modelSpec.v1` 不变。
+
 ## [1.3.0] - 2026-12-03
 
 **多核能力收口：批量仿真默认并行 + 编排层感知，避免多层超订。**
