@@ -752,6 +752,8 @@ export const TOOL_SPECS = [
       ...listLines((r.oscillation || []).filter((m) => m.oscillation_exists), (m) => `- oscillation ${m.id}: period=${fmtNumber(m.period)} amplitude=${fmtNumber(m.amplitude)} min=${fmtNumber(m.min)} max=${fmtNumber(m.max)}`, 8),
       `- range: ${JSON.stringify(r.min || {})} .. ${JSON.stringify(r.max || {})}`,
       r.figures ? `- figures: ${JSON.stringify(r.figures)}` : '',
+      (r.figure_layouts || []).length ? `- figure layouts: ${(r.figure_layouts || []).length} bbox record(s)` : '',
+      (r.figure_layout_warnings || []).length ? `plot layout warnings:\n${r.figure_layout_warnings.map((w) => '  - ' + w).join('\n')}` : '',
       (r.warnings || []).length ? `warnings: ${(r.warnings || []).join('; ')}` : '',
       r.run_dir ? `- run_dir: ${r.run_dir}` : '',
     ]
@@ -907,6 +909,8 @@ export const TOOL_SPECS = [
       r.fitted_spec_path ? `- fitted spec: ${r.fitted_spec_path}` : '',
       r.fit_result_path ? `- fit result: ${r.fit_result_path}` : '',
       r.figures ? `- figures: ${JSON.stringify(r.figures)}` : '',
+      (r.figure_layouts || []).length ? `- figure layouts: ${(r.figure_layouts || []).length} bbox record(s)` : '',
+      (r.figure_layout_warnings || []).length ? `plot layout warnings:\n${r.figure_layout_warnings.map((w) => '  - ' + w).join('\n')}` : '',
       (r.warnings || []).length ? `warnings: ${(r.warnings || []).join('; ')}` : '',
       r.run_dir ? `- run_dir: ${r.run_dir}` : '',
     ]

@@ -4,6 +4,23 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.4.3] - 2026-12-04
+
+**先打印包围盒：把“图被截断/标签出框”变成冒烟测试，而不是交付后返工。**
+
+### Added
+- `bma.plot.checkFigure(fig, opts)`：打印并返回 figure 的 axes tight bbox、data bbox、legend bbox；检测 axes 越界、子图重叠、数据超出 xlim/ylim 三类问题。
+- `bma.plot.internal.checkLayout`：布局检查核心，内置 bbox 打印；`exportFig` 导出前自动调用并写 `<png>.layout.json`。
+- `bma_model_simulate` / `bma_advanced_solve` 结果新增 `figure_layouts` / `figure_layout_warnings`（仅发现问题时警告），bridge 摘要同步展示。
+- `matlab/tests/test_plot_layout.m`：越界 axes、数据裁剪、6 子图长中文标签、相图 bbox + `phaseLimits` 回归。
+
+### Changed
+- G7/G9 与 preset：自写图必须在 `exportgraphics` 前调用 `bma.plot.checkFigure(fig)`；内置图必须检查 `figure_layout_warnings` 为空后才进入报告，禁止凭肉眼判断或手工补图。
+
+### Notes
+- 无 `bma_*` 工具名/必填参数变化；`.layout.json` 是附加 sidecar，不参与报告图片清单。
+- 直接针对 PNAS Fig.4/Fig.6 返工：相图轴必须覆盖数值轨迹包围盒；现在即使图内 axes 位置正常，数据被 xlim/ylim 截断也会被检查出来。
+
 ## [1.4.2] - 2026-12-03
 
 **相图轴范围守卫：极限环不再被坐标轴剪成两条开口弧。**

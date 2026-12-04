@@ -245,3 +245,11 @@ DSH agent 通过 25 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 - `bma.plot.phase` 触发扩展时发 `bma:plot:axisExpanded` 警告；`phase3d` 同理（`zlim`）。
 - 工作流/G9 硬规则：相图轴取数据包围盒，不照搬文献示意图刻度；同轴对照面板必须注明可能截断；交付前 `read_image` 自检闭环并把 bbox/闭合间隙写入 `artifacts/phase_bbox.json`。
 - 回归：`matlab/tests/test_plot_outputs.m`（裁剪请求扩展、`allow_clip`、默认留边、精确覆盖保留）。
+
+## 1.4.3 冒烟测试：先打印包围盒
+
+- `bma.plot.checkFigure(fig, opts)`：对任意 figure 打印 axes/tight 包围盒、数据 bbox、legend 位置，并检测 axes 越界、子图重叠、数据超出 xlim/ylim（等价于 PNAS 相图被截断）三类问题。
+- `bma.plot.internal.exportFig` 在导出前自动检查并写 `<png>.layout.json`；issues 会打印到 MATLAB 日志。
+- `bma_model_simulate` / `bma_advanced_solve` 返回 `figure_layouts`（若存在）与 `figure_layout_warnings`；`bma_literature_ingest` 不存在绘图不影响。
+- G7/G9：自写图在 exportgraphics 前调用 `bma.plot.checkFigure(fig)`；内置图检查 `figure_layout_warnings` 为空后才进入报告。
+- 回归：`matlab/tests/test_plot_layout.m`（越界 axes、裁剪数据、6 子图长中文标签 sidecar、phase bbox）。

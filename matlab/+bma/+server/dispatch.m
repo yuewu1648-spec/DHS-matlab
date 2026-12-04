@@ -309,6 +309,22 @@ switch lower(char(method))
             end
             if ~isempty(figures)
                 result.figures = figures;
+                % Every bma.plot.* export writes a .layout.json sidecar with
+                % axes/legend bounding boxes. Surface overflows/overlaps in the
+                % tool result so the agent fixes axes before the report build.
+                [layouts, layoutWarnings] = collectFigureLayouts(ctx, figures);
+                if ~isempty(layouts)
+                    result.figure_layouts = layouts;
+                end
+                if ~isempty(layoutWarnings)
+                    result.figure_layout_warnings = layoutWarnings;
+                    if isfield(result, 'figure_warning')
+                        result.figure_warning = [result.figure_warning ' | ' ...
+                            strjoin(layoutWarnings, ' | ')];
+                    else
+                        result.figure_warning = strjoin(layoutWarnings, ' | ');
+                    end
+                end
             end
         end
 
@@ -1257,5 +1273,45 @@ if isfield(res, 'Y') && ~isempty(res.Y)
 else
     out.stats = struct('success', out.success, 'v0', [], 'vf', [], 'vmin', [], 'vmax', []);
     out.plot = struct();
+end
+end
+
+% ---------------------------------------------------------------------------
+function [layouts, warnings] = collectFigureLayouts(ctx, figures)
+%COLLECTFIGURELAYOUTS Read bma.plot .layout.json sidecars for tool results.
+layouts = {};
+warnings = {};
+if isempty(figures), return; end
+if ischar(figures), figures = {figures}; end
+for k = 1:numel(figures)
+    p = figures{k};
+    if isempty(p), continue; end
+    try
+        absP = bma.util.absPath(ctx.workDir, char(p));
+        sidecar = [absP '.layout.json'];
+        if ~isfile(sidecar)
+            % Tool result paths may be relative to project root or work_dir
+            % depending on where the run was created; try the other base.
+            alt = bma.util.absPath(bma.util.projectRoot(), char(p));
+            if isfile([alt '.layout.json'])
+                absP = alt;
+                sidecar = [alt '.layout.json'];
+            end
+        end
+        if ~isfile(sidecar)
+            alt = bma.util.absPath(pwd, char(p));
+            if isfile([alt '.layout.json'])
+                absP = alt;
+                sidecar = [alt '.layout.json'];
+            end
+        end
+        if ~isfile(sidecar), continue; end
+        L = bma.util.readJson(sidecar);
+        layouts{end+1} = L; %#ok<AGROW>
+        if isfield(L, 'issues') && ~isempty(L.issues)
+            warnings{end+1} = sprintf('%s: %s', char(p), strjoin(L.issues, ' | ')); %#ok<AGROW>
+        end
+    catch
+    end
 end
 end

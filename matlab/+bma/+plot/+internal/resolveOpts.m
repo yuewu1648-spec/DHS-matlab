@@ -45,6 +45,14 @@ o.relative = true;
 if isfield(opts, 'relative') && ~isempty(opts.relative)
     o.relative = logical(opts.relative);
 end
+o.layout_check = true;
+if isfield(opts, 'layout_check') && ~isempty(opts.layout_check)
+    o.layout_check = logical(opts.layout_check);
+end
+o.layout_print = false;
+if isfield(opts, 'layout_print') && ~isempty(opts.layout_print)
+    o.layout_print = logical(opts.layout_print);
+end
 end
 
 % ======================================================================
