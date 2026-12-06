@@ -94,6 +94,8 @@ whenToUse: bma_* 返回 BMA_* 错误、仿真/拟合失败或结果不合理、R
 - 数字抽取是候选：必须回原文 quote 核对单位/条件（温度、pH、物种）；跨行下标已合并，仍用 `context` 复核。
 - 表格识别失败：用 `read` 看 `text.txt` 表格区域，手动整理成 CSV。
 - 双栏 PDF：看 `section_confidence` 与 low-confidence 计数；引用 heading 前回 `text.txt` 核对，句级 `sentence_id` 仍可用。
+- 公式层损坏（乱码 `½ATP=½ADP ¼ M1`、LaTeX 上花括号抽成 `z }| {`、上下标/分数线散成多块、公式编号占位符、整页无文本层）：**不要换 extractor、也不要用 OCR 去修文本层**——文本层已经错了。用 `bma_literature_equations`（或 ingest 自动产出的 `<doc_dir>/equations/`）把公式区域按 400–600 dpi 渲染，逐张 `read_image` 转录成 LaTeX 写入 `equations.md`；读不清写 `?`，再过量纲/极限检查。`math_report.json` 的 `verdicts` 决定要不要走这条路。
+- 公式渲染失败 `python_unavailable`/`python_failed`：先设 `BMA_PYTHON` 指向能 `import pymupdf` 的解释器；仍失败时降级为“公式不可读”，在报告局限里写明，不要编公式。
 
 ## 6. 服务、超时与 control/worker
 

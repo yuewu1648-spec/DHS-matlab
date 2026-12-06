@@ -23,6 +23,10 @@ p.addParameter('MaxFigures', 40, @(x)isnumeric(x) && isscalar(x));
 p.addParameter('PyMuPDF', true, @(x)islogical(x) || isnumeric(x));
 p.addParameter('Python', '', @(x)ischar(x) || isstring(x));
 p.addParameter('RenderPages', false, @(x)islogical(x) || isnumeric(x));
+p.addParameter('Equations', 'auto', @(x)ischar(x) || isstring(x));
+p.addParameter('EquationPages', '', @(x)ischar(x) || isstring(x));
+p.addParameter('EquationDpi', 400, @(x)isnumeric(x) && isscalar(x));
+p.addParameter('MaxEquationCrops', 24, @(x)isnumeric(x) && isscalar(x));
 p.parse(varargin{:});
 opts = p.Results;
 
@@ -102,7 +106,8 @@ equationsAsImages = {};
 for q = 1:numel(eqTokens), equationsAsImages{end+1} = eqTokens{q}{1}; end %#ok<AGROW>
 if ~isempty(equationsAsImages)
     warnings{end+1} = sprintf(['检测到公式编号占位符 (%s)：这些公式可能以位图排版；' ...
-        '必须从正文/图注反推或人工校对 PDF，不能把占位符当作公式内容。'], ...
+        '必须从正文/图注反推或人工校对 PDF，不能把占位符当作公式内容。' ...
+        '可用 bma_literature_equations 渲染公式区域后转录。'], ...
         strjoin(unique(equationsAsImages), ', '));
 end
 if isempty(sections) && ~isempty(txt)
@@ -168,6 +173,33 @@ if strcmpi(fmt.format, 'pdf') && logical(opts.ExtractFigures)
     end
 end
 
+% ---- PDF 公式层诊断与高 DPI 裁图（供多模态转录；文本层只用于导航） ----
+mathInfo = struct('ok', false, 'broken', false, 'verdicts', struct(), ...
+    'crops', struct([]), 'crop_count', 0, 'pages_scanned', 0, ...
+    'pages_total', 0, 'report_path', '', 'manifest_path', '', ...
+    'equations_path', '', 'out_dir', '', 'warnings', {{}});
+mathWarnings = {};
+if strcmpi(fmt.format, 'pdf') && ~strcmpi(char(opts.Equations), 'never')
+    try
+        eqDir = fullfile(docDir, 'equations');
+        eqOpts = struct('Dpi', opts.EquationDpi, 'MaxCrops', opts.MaxEquationCrops, ...
+            'Pages', char(opts.EquationPages), 'Python', char(opts.Python));
+        mathInfo = bma.io.extractPdfMath(srcAbs, eqDir, eqOpts);
+        mathWarnings = mathInfo.warnings;
+        if mathInfo.ok
+            mathInfo.out_dir = bma.util.relPath(workDir, eqDir);
+            names = {'report_path', 'manifest_path', 'equations_path'};
+            for q = 1:numel(names)
+                if ~isempty(mathInfo.(names{q}))
+                    mathInfo.(names{q}) = bma.util.relPath(workDir, mathInfo.(names{q}));
+                end
+            end
+        end
+    catch err
+        mathWarnings{end+1} = sprintf('PDF 公式层诊断失败（不影响文本/插图产物）：%s', err.message); %#ok<AGROW>
+    end
+end
+
 % ---- 返回 -----------------------------------------------------------------
 doc = struct();
 doc.doc_id = docId;
@@ -187,7 +219,19 @@ doc.vector_only = logical(vectorOnly);
 doc.figures_rasterized = logical(figuresRasterized);
 doc.figure_reason = figureReason;
 doc.figure_warnings = figureWarnings;
-doc.warnings = [warnings, figureWarnings];
+doc.math_ok = logical(mathInfo.ok);
+doc.math_broken = logical(mathInfo.broken);
+doc.math_verdicts = mathInfo.verdicts;
+doc.math_crop_count = mathInfo.crop_count;
+doc.math_crops = mathInfo.crops;
+doc.math_pages_scanned = mathInfo.pages_scanned;
+doc.math_pages_total = mathInfo.pages_total;
+doc.math_report_path = mathInfo.report_path;
+doc.math_manifest_path = mathInfo.manifest_path;
+doc.math_equations_path = mathInfo.equations_path;
+doc.math_dir = mathInfo.out_dir;
+doc.math_warnings = mathWarnings;
+doc.warnings = [warnings, figureWarnings, mathWarnings];
 doc.text_path = bma.util.relPath(workDir, textFile);
 doc.sections_path = bma.util.relPath(workDir, sectionsFile);
 doc.numbers_path = bma.util.relPath(workDir, numbersFile);

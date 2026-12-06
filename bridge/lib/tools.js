@@ -342,7 +342,7 @@ export const TOOL_SPECS = [
   {
     name: 'bma_literature_ingest',
     description:
-      'Parse a literature file (PDF, DOCX, TXT, Markdown, HTML) with MATLAB into a structured document: title, ordered sections with stable section ids AND sentence ids (section#sN, with character offsets), extracted numeric facts (value + unit + symbol + sentence_id + verbatim context), markdown/space-aligned tables, and PDF figures. PDF figure extraction uses **PyMuPDF** when available: it extracts embedded bitmaps and renders figure-sized vector drawing clusters to PNG; if PyMuPDF is unavailable it falls back to the pure-MATLAB bitmap extractor. Use this as step 1 of every modeling task, then quote evidence with section/sentence ids.\n\nReturns: doc_id, title, format, char count, section outline, sentence count/path, numbers count/path, tables path, figures count/path, figure_class (bitmap/vector/vector_or_mask/mixed), rasterized, and the top facts. Artifacts are written under <run_dir>/literature/<doc_id>/.\n\nNotes: PDF text extraction uses MATLAB Text Analytics; vector figures become `vector_render` PNGs via PyMuPDF; JPX/CCITT or unavailable PyMuPDF are reported in warnings. Numbers are candidates — verify each in context.',
+      'Parse a literature file (PDF, DOCX, TXT, Markdown, HTML) with MATLAB into a structured document: title, ordered sections with stable section ids AND sentence ids (section#sN, with character offsets), extracted numeric facts (value + unit + symbol + sentence_id + verbatim context), markdown/space-aligned tables, and PDF figures. PDF figure extraction uses **PyMuPDF** when available: it extracts embedded bitmaps and renders figure-sized vector drawing clusters to PNG; if PyMuPDF is unavailable it falls back to the pure-MATLAB bitmap extractor. Use this as step 1 of every modeling task, then quote evidence with section/sentence ids.\n\nReturns: doc_id, title, format, char count, section outline, sentence count/path, numbers count/path, tables path, figures count/path, figure_class (bitmap/vector/vector_or_mask/mixed), rasterized, formula-layer diagnosis (math_broken/math_verdicts/math_crop_count/math_equations_path) and the top facts. Artifacts are written under <run_dir>/literature/<doc_id>/. When the PDF formula layer is unreliable (bitmapized, mojibake, overbrace fragments, two-column interleaving, scanned), equation crops are rendered into <run_dir>/literature/<doc_id>/equations/ for read_image transcription; do NOT use the formula text from text.txt in that case.\n\nNotes: PDF text extraction uses MATLAB Text Analytics; vector figures become `vector_render` PNGs via PyMuPDF; JPX/CCITT or unavailable PyMuPDF are reported in warnings. Numbers are candidates — verify each in context.',
     timeoutMs: 300_000,
     method: 'literature.ingest',
     parameters: {
@@ -366,6 +366,8 @@ export const TOOL_SPECS = [
       r.sentences_path ? `- sentences (section#sN citations): ${r.sentences_path}` : '',
       r.figures_path ? `- figures: ${r.figures_path}` : '',
       r.figure_class ? `- figure class: ${r.figure_class}${r.figures_rasterized ? ' (rasterized=true)' : (r.vector_only ? ' (vector/mask; rasterized=false, reason=' + (r.figure_reason || 'no_renderer') + ')' : '')}` : '',
+      r.math_broken !== undefined ? `- formula layer: broken=${r.math_broken === true} | ${Object.entries(r.math_verdicts || {}).filter(([, v]) => v > 0).map(([k, v]) => `${k}=${v}`).join(', ') || 'n/a'} | crops=${r.math_crop_count ?? 0} | stub: ${r.math_equations_path || '-'}` : '',
+      r.math_broken === true ? '- WARNING: do NOT use equation text from text.txt. read_image the crops and transcribe them to LaTeX (write ? for unreadable symbols).' : '',
       r.truncated !== undefined ? `- text: ${r.text_chars ?? r.char_count ?? '?'}/${r.text_chars_total ?? r.text_chars ?? r.char_count ?? '?'} chars; truncated=${r.truncated}${r.truncation_reason ? ' (' + r.truncation_reason + ')' : ''}` : '',
       `- section outline:`,
       r.section_confidence
@@ -380,6 +382,57 @@ export const TOOL_SPECS = [
     ]
       .filter(Boolean)
       .join('\n'),
+  },
+
+  {
+    name: 'bma_literature_equations',
+    description:
+      'Render the equation regions of a PDF whose formula layer is unreliable: bitmapized formulas, mojibake such as "½ATP=½ADP ¼ M1", LaTeX overbrace fragments ("z }| {"), scrambled sub/superscripts and fraction bars, interleaved two-column text, or a scanned page with no text layer. Use it when bma_literature_ingest reports math_broken=true (or warns about the formula layer), or whenever extracted formula text is unreadable.\n\nReturns: per-page verdicts (clean_text | math_text_layer | two_column_math | formula_structure_loss | text_layer_mojibake | scanned_no_text), a broken flag, the crop manifest (id, page, bbox, pixels, text_guess), and paths to math_report.json / math_manifest.json / equations.md under <run_dir>/literature/<doc_id>/equations/.\n\nNext step: read every crop with read_image and replace the `$$ ? $$` placeholders in equations.md with LaTeX, keeping id/page/bbox. Write ? for a symbol you cannot read (never guess), then check limits and dimensions before the formula enters the model spec. Pass doc_id from bma_literature_ingest to co-locate crops with the ingested document.',
+    timeoutMs: 300_000,
+    method: 'literature.equations',
+    parameters: {
+      path: strParam('Path to the PDF (absolute, or relative to work_dir).', true),
+      doc_id: strParam('Document id from bma_literature_ingest; defaults to a slug of the file name.'),
+      run_dir: strParam('Run directory (relative to work_dir or absolute). Omit to create a new run.'),
+      pages: strParam('Optional 1-based page range to scan, e.g. "4-9" or "2,5,7".'),
+      dpi: numParam('Render DPI, default 400 (use 500-600 for small superscripts).'),
+      max_crops: numParam('Maximum number of crops, default 24.'),
+      max_pages: numParam('Maximum number of pages to scan, 0 = all.'),
+      scan_crops: boolParam('For pages without a text layer, render column chunks for vision reading.'),
+    },
+    outputSchema: { type: 'object', additionalProperties: false, properties: { summary: { type: 'string', required: true } } },
+    buildParams: (a) => {
+      const p = { path: a.path }
+      if (a.run_dir) p.run_dir = a.run_dir
+      if (a.doc_id) p.doc_id = a.doc_id
+      if (a.pages) p.pages = a.pages
+      if (a.dpi !== undefined) p.dpi = a.dpi
+      if (a.max_crops !== undefined) p.max_crops = a.max_crops
+      if (a.max_pages !== undefined) p.max_pages = a.max_pages
+      if (a.scan_crops !== undefined) p.scan_crops = a.scan_crops
+      return p
+    },
+    summarize: (r) => {
+      const verdicts = Object.entries(r.verdicts || {})
+        .filter(([, v]) => v > 0)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(', ') || 'n/a'
+      return [
+        `Equation crops for ${r.doc_id || '?'}: broken=${r.broken === true}`,
+        `- run_dir: ${r.run_dir || '?'} | out: ${r.out_dir || '?'}`,
+        `- pages scanned: ${r.pages_scanned ?? '?'}/${r.pages_total ?? '?'} | crops: ${r.crop_count ?? (r.crops || []).length}`,
+        `- verdicts: ${verdicts}`,
+        `- report: ${r.report_path || '?'}`,
+        `- manifest: ${r.manifest_path || '?'}`,
+        `- transcription stub: ${r.equations_path || '?'}`,
+        (r.crops || []).length ? '- crops (read_image each; page | bbox | file):' : '',
+        ...listLines(r.crops || [], (c) => `  - ${c.id} | page ${c.page ?? '?'} | [${(c.bbox || []).join(', ')}] | ${c.file} | ${clip((c.text_guess || '').replace(/\s+/g, ' '), 90)}`, 20),
+        '- next: transcribe each crop to LaTeX into equations.md; write ? for unreadable symbols; verify limits/dimensions before using it in the spec.',
+        (r.warnings || []).length ? `warnings: ${(r.warnings || []).join('; ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    },
   },
 
   {
@@ -793,8 +846,8 @@ export const TOOL_SPECS = [
   {
     name: 'bma_pde_simulate',
     description:
-      'Solve a PDE natively with MATLAB PDE Toolbox (geometry -> mesh -> coefficients -> boundary conditions -> solvepde), without MOL/ODE expansion. Use this when the model is genuinely 2D/3D or irregular/field output is needed and the budget allows; use bma_model_simulate for 1D slab/cylinder/sphere or when you need fit/identifiability on a state-vector model.\n\nSpec: kind="pde", pde.dim=2|3, pde.domain.geometry="rectangle"|"circle"|"polygon" for 2D, "box" for 3D, or "stl" with pde.domain.file; pde.diffusion, pde.bc, optional pde.probes and pde.mesh. options_json: {steady:false, n, time_end, max_dof, max_seconds, mesh:{hmax,hgrad}, probes:[...]}. Returns PDE solution metadata, probe time series, field max/min/mean/integral, CSV, figures, and budget/warnings. Parameter fitting/identifiability still use the MOL ODE model; do not call this for 1D just to avoid MOL when fit is needed.',
-    timeoutMs: 1_800_000,
+      'Solve a 2D/3D field model. With pde.solver="auto" (default) a planner picks the backend from size, geometry, CFL cost and GPU availability: pde_toolbox (implicit, createpde->mesh->solvepde) for small/irregular/steady problems, or an explicit stencil (stencil_gpu / stencil_cpu, CFL-limited step) for large structured grids where it is 7-16x faster. pde.solver="toolbox" forces the 1.5.0 path; "stencil" forces the explicit engine. Use bma_model_simulate for 1D slab/cylinder/sphere or whenever you need fit/identifiability on a state-vector model.\n\nSpec: kind="pde", pde.dim=2|3, pde.domain.geometry="rectangle"|"circle"|"polygon" for 2D, "box" for 3D, or "stl" with pde.domain.file; pde.diffusion, pde.bc, optional pde.probes, pde.mesh and pde.grid.n. options_json: {steady:false, n, time_end, max_dof, max_seconds (default 1800), budget_seconds, budget_steps, rtol, atol, mesh:{hmax,hgrad}, probes:[...]}. NOTE on long solves: the tool call itself is allowed 90 min; MATLAB-side max_seconds is ADVISORY for pde.solver="toolbox" (solvepde has no interrupt callback, so a slow solve returns a possibly-unconverged state with res.budget.enforced=false) and ENFORCED for the stencil backend via budget_steps. For a hard wall-clock cap use scripts/pde_watchdog.ps1. Returns the chosen backend in res.solver and the decision rationale in res.plan. Parameter fitting/identifiability still use the MOL ODE model; do not call this for 1D just to avoid MOL when fit is needed.',
+    timeoutMs: 5_400_000,
     method: 'pde.simulate',
     parameters: {
       spec_path: strParam('Path to the kind="pde" / pde.dim=2 spec JSON.', true),

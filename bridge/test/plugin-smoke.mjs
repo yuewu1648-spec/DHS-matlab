@@ -50,10 +50,10 @@ function check(condition, message) {
 }
 
 apply(fakeCtx)
-check(registered.length >= 25, `registered ${registered.length} bma_* tools (expected >= 25)`)
+check(registered.length >= 26, `registered ${registered.length} bma_* tools (expected >= 26)`)
 const names = registered.map((d) => d.name)
 for (const expected of ['matlab_status', 'bma_model_validate', 'bma_evidence_check', 'bma_report_build', 'bma_codegen',
-  'bma_blind_start', 'bma_blind_note', 'bma_blind_check', 'bma_blind_reveal']) {
+  'bma_blind_start', 'bma_blind_note', 'bma_blind_check', 'bma_blind_reveal', 'bma_literature_equations']) {
   check(names.includes(expected), `tool ${expected} registered`)
 }
 for (const definition of registered) {

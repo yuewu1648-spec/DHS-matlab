@@ -295,7 +295,7 @@ ODE 组装：`d x_i / dt = sum_r S[i,r] * v_r`。若某变量无 `initial`，默
 | `kb.list` | `{tag?, limit?}` | `{items:[{id,type,name,summary,tags}], total}` |
 | `kb.search` | `{query, tags?, limit?}` | `{hits:[{id,type,name,summary,score,matched_terms,path}], total}` |
 | `kb.get` | `{id}` | `{item:{完整 JSON}, path}` |
-| `literature.ingest` | `{path, run_dir?, doc_id?}` | `{doc_id, format, title, char_count, sections:[{id,heading,level,char_start,text}], numbers:[{value,unit,symbol,context,section_id,char_start}], tables?, text_path, sections_path, numbers_path, warnings}` |
+| `literature.ingest` | `{path, run_dir?, doc_id?}` | `{doc_id, format, title, char_count, sections:[{id,heading,level,char_start,text}], numbers:[{value,unit,symbol,context,section_id,char_start}], tables?, text_path, sections_path, numbers_path, warnings, math_ok, math_broken, math_verdicts, math_crop_count, math_crops, math_report_path, math_manifest_path, math_equations_path}` |
 | `spec.validate` | `{spec, run_dir?}` | `{valid, errors:[{code,path,message,hint}], warnings:[...], normalized_spec, summary, units_check, conservation}` |
 | `model.build` | `{spec, run_dir}` | `{model_dir, rhs_function_path, species, parameters, reactions, ode_rhs_preview}` |
 | `model.analyze` | `{spec, run_dir}` | `{analysis_path, conservation_laws, steady_states:[{values,stability,eigenvalues}], dimensional_ok, warnings, notes}` |
@@ -434,7 +434,7 @@ time,P_obs
 | `bma_kb_list` | `{tag?, limit?}` | 知识库条目列表（id/名称/类型/摘要） |
 | `bma_kb_search` | `{query, tags?, limit?}` | 检索结果 + 每条 2-3 行摘要 + 路径 |
 | `bma_kb_get` | `{id}` | 完整条目（方程、假设、参数范围、参考） |
-| `bma_literature_ingest` | `{path, run_dir?}` | 章节目录、字数、抽取到的数字/单位/上下文（前 N 条）、产物路径；提示 agent 用 `read` 读全文 |
+| `bma_literature_ingest` | `{path, run_dir?}` | 章节目录、字数、抽取到的数字/单位/上下文（前 N 条）、公式层诊断（`math_verdicts`/`math_broken`）与公式裁图路径；提示 agent 用 `read` 读全文 |
 | `bma_model_validate` | `{spec | spec_path, run_dir?}` | valid + 错误/警告列表（含修复提示）+ 摘要 + 归一化 spec 路径 |
 | `bma_model_analyze` | `{spec | spec_path, run_dir}` | 守恒律、稳态与稳定性、量纲检查、结构提示 |
 | `bma_model_simulate` | `{spec | spec_path, run_dir, options}` | 输出终值/min/max、图路径、CSV 路径、警告 |
@@ -552,7 +552,7 @@ Skills（`bridge/skills/`，按需加载）：
    - **降级路径（无 LLM）**：工具层 E2E `tests/e2e/tool_layer_e2e.ps1` 覆盖原有 15 个 `bma_*` 等价 RPC 方法；0.5.0 新增的 `bma_cancel`/`bma_artifact_import`/`bma_gate_waive` 由 `bridge/test/resilience.test.mjs` 与 `matlab/tests/test_upgrade_050.m` 覆盖。MATLAB 测试全绿 + 工具层 E2E 通过作为无 LLM 环境的验收证据。
    - 插件挂载验证：`dsh --profile headless --patch tests/e2e/headless.mount.patch.yml` 应无 "entry did not activate" 警告（本次已通过；仅剩凭据错误）。
 7. **独立 MATLAB 使用**：`matlab/examples/demo_end_to_end.m` 不依赖 DSH，在 MATLAB 中完成一次建模全流程。
-8. **BLIND-LIT**：`matlab/tests/test_blind_protocol.m` 覆盖摘要封印（本 run + 新 run）、逐字 quote 校验、coverage、goal/round 校验、fix_kind=model 的 hash 变化、over_budget 2× 阈值、freeze/stop、reveal/compare、abstract_path 兜底与题录-only limited；`bridge/test/plugin-smoke.mjs` 注册 25 个工具并端到端跑 evidence 核验、blind start/note/check + 封印拒绝。
+8. **BLIND-LIT**：`matlab/tests/test_blind_protocol.m` 覆盖摘要封印（本 run + 新 run）、逐字 quote 校验、coverage、goal/round 校验、fix_kind=model 的 hash 变化、over_budget 2× 阈值、freeze/stop、reveal/compare、abstract_path 兜底与题录-only limited；`bridge/test/plugin-smoke.mjs` 注册 26 个工具并端到端跑 evidence 核验、blind start/note/check + 封印拒绝。
 
 ---
 

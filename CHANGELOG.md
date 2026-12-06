@@ -4,6 +4,120 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.7.0] - 2026-12-06
+
+**公式层恢复：文本层只做导航，公式内容以渲染图为准。**
+
+### Added
+- 第 26 个工具 `bma_literature_equations`（RPC `literature.equations`）：对公式层不可信的 PDF 逐页分类（`clean_text` / `math_text_layer` / `two_column_math` / `formula_structure_loss` / `text_layer_mojibake` / `scanned_no_text`），按栏 gutter 定位公式区域，400 dpi 渲染成 `crops/*.png`，写出 `math_report.json` / `math_manifest.json` / `equations.md`（转录桩）。参数：`path`（必填）、`doc_id`、`run_dir`、`pages`、`dpi`、`max_crops`、`max_pages`、`scan_crops`。
+- 新增 MATLAB 函数 `bma.io.extractPdfMath(pdfPath, outDir, ...)` 与 `matlab/+bma/+io/private/pdf_math_pymupdf.py`；找不到 Python/PyMuPDF 时软失败（`ok=false` + warning），不影响文本/插图产物。
+- `bma.io.ingest` 对 PDF 默认自动诊断公式层（`Equations="auto"`；`EquationPages/EquationDpi/MaxEquationCrops` 可调），返回新增 `math_ok/math_broken/math_verdicts/math_crop_count/math_crops/math_pages_scanned/math_pages_total/math_report_path/math_manifest_path/math_equations_path/math_dir/math_warnings`；产物落在 `<run_dir>/literature/<doc_id>/equations/`。
+- 新增两类结构性损坏的检测：LaTeX `\overbrace` 抽取碎片（`z }| {`）与被映射成 C0 控制码的数学运算符（0x01–0x08）；过去它们会被误判为“文本层正常”。
+- 技能：`bio-modeling-workflow` G1 增加“公式层不可信时”硬规则；`matlab-modeling-troubleshooting` §5 增加乱码/结构丢失/扫描件的处置与 `python_unavailable` 降级说明。
+- 测试：`matlab/tests/test_pdf_math.m`（坏 PDF 诊断 + 裁图 + 页过滤 + ingest 集成 + 干净 PDF 不误报）。
+
+### Changed
+- 工具总数 25 → 26（25 个 `bma_*` + `matlab_status`）；`bma_literature_ingest` 的 summary 增加 formula layer 行，并在 `math_broken=true` 时警告“不要用 text.txt 里的公式文本”。
+
+### Notes
+- 无破坏性变更：旧工具名/必填参数/旧返回字段不变，`bma.modelSpec.v1` 不变；`bma_literature_equations` 是新增工具，`literature.ingest` 只增可选参数与返回字段。
+- 起因：复现文献时 PDF 公式层损坏（公式被位图化/两栏切碎/`\overbrace` 碎片/OCR 列错位），参数不可读。实测 63 页 MMBE 论文：46 页干净、4 页结构丢失、2 页乱码、3 页双栏，24 张裁图；文本层 `dI/dt =λS ! ! z }| {` 对应的 Eq. (2.3) 在裁图里完整可读。
+- 已知局限：裁图不 OCR，需要多模态转录；扫描件在未安装 OCR 时只能按栏分块交给视觉模型；超大公式块会分段并带重叠。
+
+## [1.6.3] - 2026-12-06
+
+**撤销 1.6.0 的 dt 收紧，积分器回到 1.5.0 的时间步风格。**
+
+### Changed
+- ODE：`bma_model_simulate` 默认 `rtol` **1e-7 → 1e-6**（`atol` 仍 1e-9），与 1.5.0 一致。
+- 原生 PDE：不再默认覆盖 `SolverOptions`，沿用 PDE Toolbox 自身容差（相对 1e-6）。只有显式传 `options.rtol` / `options.atol` 时才设置。
+- 显式场引擎：`bma.compute.cfl` 默认 safety **0.45 → 0.9**（撤销"只取 CFL 上限 45%"的保守策略）。
+- `test_compute_plan` 对应断言同步（dt = 0.9 × 上限）。
+
+### Notes
+- **未撤销**：PDE 输出时间点默认 51 → 201。那是输出采样密度，不改变积分步长；若也要回到 51，说一声即可（改一行）。
+- 无工具名/必填参数变化；`bma.modelSpec.v1` 不变。
+- 起因：2026-12-06 的二维生物膜案例在 1e-7 / 0.45 下长时间不收敛。撤销收紧后不保证那个案例就能算完（实测放到 1e-4 也没解决，瓶颈是边界层分辨率），但至少不再由 agent 单方面加严。
+
+
+## [1.6.2] - 2026-12-06
+
+**硬规则入代码：多维场不得擅自降为一维。**
+
+### Changed
+- `bma.compute.plan` 的 `need_fit` 分支不再返回 `mol`。`dim>=2` 且调用方需要拟合时，保持 `pde_toolbox`（按原维数求解）并给出 warning：需要参数估计请显式建立观测模型/降阶模型，禁止擅自转 1D。
+- `docs/MODELING_METHODOLOGY.md` 新增「硬规则：禁止擅自降维」一节：允许向用户提议并说明代价，禁止未经同意直接改写并交付；一维化仅在规格本身 `dim==1` 时成立。
+- `test_compute_plan` 对应用例改为断言 `pde_toolbox` + 非空 warning。
+
+### Notes
+- 无工具名/必填参数变化；`bma.modelSpec.v1` 不变。`dim==1` 的行为不变（仍走 MOL）。
+- 起因：1.6.1 之后在处理一个二维生物膜不收敛案例时提出了"改成 1D MOL 跑"的建议，被用户明确否决。降维会改变问题的物理与边界条件，属于必须由用户决策的建模选择，不能由 agent 自行执行。
+
+
+## [1.6.1] - 2026-12-06
+
+**PDE 时间预算放大三倍，并把"超时"的语义写清楚。**
+
+### Changed
+- `bma_pde_simulate` 的 `max_seconds` 默认 **300 → 1800 s**（三个取值点统一）。
+- `bma_pde_simulate` 的 RPC 上限 `timeoutMs` **1_800_000 → 5_400_000（30 → 90 分钟）**。此前一次真实二维生物膜求解跑了 13 分钟仍在推进，但调用方已按"太久"处理；现在留足余量。
+- `res.budget` 新增 `enforced` 字段：`pde.solver="toolbox"` 恒为 `false`（solvepde 无回调，无法进程内中断），stencil 后端为 `true`（按 `budget_steps` 真停）。
+- 超时告警文案改写：明确"结果仍返回**且可能是未收敛的中间态**"，并给出两条出路（加大 `max_seconds` 或 `scripts/pde_watchdog.ps1` 子进程强杀）。
+- 工具描述同步写清 90 分钟上限与 advisory/enforced 的区别。
+
+### Notes
+- 无工具名/必填参数变化；`bma.modelSpec.v1` 不变。
+- 这是对"跑十几分钟就停"的直接回应：真正的停不是 MATLAB 停的（`max_seconds` 在 Toolbox 路径只是事后告警），而是 RPC 层 30 分钟上限 + 调用方主动放弃。两处都放宽了。
+- 长跑仍建议先用 `mesh.hmax` 粗网格试解，确认收敛趋势后再加密；`solvepde` 一旦进入病态边界层（例如 Dirichlet 25 mg/L 配 kmax≈2e4 mg/(L·h)），加密网格不会更快收敛。
+
+
+## [1.6.0] - 2026-12-06
+
+**场计算按规模自动选后端；所有积分路径的时间步统一变小一档。**
+
+### Added
+- `bma.compute.gpuProbe`：带缓存的 GPU 能力探测（PCT 授权 / 设备 / 显存 / CC / SM）。
+- `bma.compute.cfl`：显式格式的 von Neumann 步长上限 `dt <= dx^2/(2*dim*D)`，默认取 45% 安全系数。
+- `bma.compute.plan`：后端决策器。输入维数、DOF、几何、CFL 代价、显存与 GPU 可用性，输出 `mol` / `pde_toolbox` / `stencil_gpu` / `stencil_cpu` + `rules`/`dt`/`est_steps`/`est_seconds`。全部经验常数（每点每步耗时、显存占用、GPU 交叉点）写在函数头并注明实测来源。
+- `bma.pde.stencil` + `bma.pde.stencilRun`：结构化 box 网格的显式 2D/3D 场引擎。CPU/GPU 双精度逐点一致（实测差 2.2e-16），Dirichlet/零通量边界，probe 时间序列 + 场统计 + CSV/PNG，不依赖 PDE Toolbox。
+- `pde.solver` 新增 `"stencil"`；`"auto"` 由"等同 toolbox"改为真正按 `bma.compute.plan` 选择（`"toolbox"` 仍是 1.5.0 原路径）。
+- 可选 `pde.grid.n`：显式指定 stencil 网格（不写则按 `mesh.hmax` 推导）。
+- 结果新增 `res.plan`（backend/rules/dt/est_steps/est_seconds/est_mem_gb/gpu_used/warnings）。
+- `matlab/tests/test_compute_plan.m`：cfl 解析解、9 条选择规则、CPU/GPU 一致性、2D/3D 引擎、Dirichlet 衰减。
+
+### Changed
+- **dt 变小一档（三处）**：
+  - ODE：`bma_model_simulate` 默认 `rtol` 1e-6 → **1e-7**（`atol` 保持 1e-9；实测 atol 收紧到 1e-10 会让接近 0 的状态触发 ode15s 最小步长告警）。
+  - 原生 PDE：`solvepde` 显式设 `SolverOptions.RelTol=1e-7`、`AbsTol=1e-9`（原沿用 Toolbox 默认 1e-6），可用 `options.rtol/atol` 覆盖；输出时间点默认 51 → **201**。
+  - 显式场：步长取 CFL 上限的 **45%**（`bma.compute.cfl` safety=0.45），给反应项留 2× 余量。
+- `bma_model_fit` 多起点并行改为**每 worker 限 1 个 BLAS 线程**（`pctRunOnAll maxNumCompThreads(1)`）。
+
+### Notes
+- 无工具名/必填参数变化；`bma.modelSpec.v1` 不变（`pde.solver` 取值与 `pde.grid` 均为可选扩展）。
+- **多线程实测**（本机 24 逻辑核 / 8 worker / 12 状态刚性级联，每档 5 次取中位）：串行 8 线程 2.53 s → parfor 默认线程 0.81 s（3.1×）→ parfor + 每 worker 1 线程 **0.52 s（4.9×）**。8 worker 各自再开 8 个 BLAS 线程 = 64 线程抢 24 核，属自伤。
+- **后端实测**（RTX 4060 Laptop 8.59 GB，双精度）：2D 网格 256² GPU 0.48×（更慢）、512² 6.9×、1024² 10×；3D 64³ 8×、192³ 9.4×、单精度 16×；≥384³ 显存池抖动，384³ 每步 1150 ms（320³ 为 105 ms），故 planner 在 3.3e7 点处强制回退。
+- **真实语料没有被动到**：`E:\matlab建模` 下 27 个 pde 规格（15×dim=1、12×dim=2，dof 1600–3200）在 `auto` 下全部仍选 `pde_toolbox`——GPU 只在 ≥2.5e5 点(2D)/6.5e4 点(3D) 且 CFL 步数在预算内时才接管。
+- 显式路径的 `max_seconds` 语义与 Toolbox 不同：可按 `maxSteps` 提前终止（`res.budget.interruptible=true`），Toolbox 路径仍是事后告警。
+
+
+## [1.5.0] - 2026-12-06
+
+**Bio-MATLAB 会话可以派子代理：一篇文献一个 work_dir，一个子代理并行复现。**
+
+### Added
+- agent preset 新增 `delegation` 组：`subagent`（spawn 后端）、`subagent_fork`（fork 后端）、`subagent-control`（`list_agents` / `send_message` / `wait_agent`）。
+- 子代理默认继承父会话当前的 preset revision（Bio-MATLAB persona + `bma_*` 工具），可在独立 `work_dir` 中各自建模；父会话可用 `send_message` 追加任务、`wait_agent` 等待。
+- `subagent_fork` 用于需要继承父会话已完成上下文的委派。
+
+### Changed
+- preset 插件列表在 `tool-ask-user` 与 `present` 之间插入 `delegation` 组；persona、G0–G9 工作流、原有工具与技能均不变。
+
+### Notes
+- 无 `bma_*` 工具名/必填参数变化；`bma.modelSpec.v1` 不变；MATLAB 后端不变。
+- 现有会话保持启动时的 preset revision；委派工具只对**新会话**生效（升级后请新开 Bio-MATLAB 会话）。
+- 子代理默认 `maxDepth=1`（宿主默认），子代理不能再派子代理。
+- 并发子代理会在各自 `work_dir` 启动独立的 MATLAB control/worker，进程数与内存占用随并行度线性增长，请自行限制并行度。
+
 ## [1.4.3] - 2026-12-04
 
 **先打印包围盒：把“图被截断/标签出框”变成冒烟测试，而不是交付后返工。**

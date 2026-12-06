@@ -36,6 +36,8 @@ report/report.html|report.md|model_card.json
 
    `numbers.json` 里的数字只是候选，必须回原文核对上下文。同时读 `figures/figures.json`（或 ingest 返回的 figures），登记每张图/panel 的 caption、page、图片路径、x/y 轴/单位与实验条件；矢量图未栅格化时标“原图不可得”。ingest 后优先看 `sentence_count` 与 `numbers[].sentence_id`；证据引用写 `section_id/sentence_id`（不只写页码），跨行下标已合并（ks⏎2→ks2），仍用 `context` 复核每个数值。双栏 PDF 看 `section_confidence`，引用 heading 前回 `text.txt` 核对。
 
+   **公式层不可信时（硬规则）**：若 ingest 返回 `math_broken=true`（`math_verdicts` 含 `text_layer_mojibake`/`formula_structure_loss`/`scanned_no_text`），或公式文本出现 `½ ¼ ð Þ`、`z }| {`、跨行断成多块、上下标错位，则**禁止**把 `text.txt` 里的公式文本当作公式内容。逐张 `read_image` 打开 `<doc_dir>/equations/crops/*.png`（也可调 `bma_literature_equations` 重渲染指定页），把 `equations.md` 的 `$$ ? $$` 换成 LaTeX，保留 `id/page/bbox`；读不清的符号写 `?` 并在报告登记缺口，再用量纲/极限/数量级校验后才写进 spec。公式证据引用写 `equation_id`（如 `eq2.3`）。
+
    **引文核验（普通流程也强制）**：写进 spec 的每条 `evidence.quote` 必须能在 `literature/<doc_id>/text.txt` 中逐字找到（用 `grep`/`Select-String` 检索同一句），并记录 `section_id` 与 `sentence_id`。找不到就改成 `assumed` 并写依据，不能改写引文；`bma_model_validate` 只检查 quote 非空，不检查真伪，写完 spec 后再用 `bma_evidence_check` 复核（步骤 6）。
 2.5 **文献图目标**：从图清单挑出与模型可观测量对应的必复现 panel（时间过程/剂量响应/空间剖面/相图），写清图号、条件、模型输出、判据（digitized 点的 RMSE/相对误差/R²，或定性方向/排序/峰值时间）。示意图/方法图可标“不复现”并说明。
 3. **知识匹配**：`bma_kb_search`（中英文均可）→ `bma_kb_get`。把 archetype 的 spec_template 当作结构起点，但参数值必须替换成文献值/assumed，并补 evidence。

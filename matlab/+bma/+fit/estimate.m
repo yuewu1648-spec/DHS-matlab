@@ -1,4 +1,4 @@
-﻿function fr = estimate(mOrSpec, dataIn, opts)
+function fr = estimate(mOrSpec, dataIn, opts)
 %ESTIMATE 非线性最小二乘参数估计（有界多起点 lsqnonlin，失败退 fmincon）。
 %   fr = bma.fit.estimate(m, data, opts)
 %
@@ -153,6 +153,18 @@ if nWorkers > 1
     catch poolErr
         warnings{end+1} = sprintf('并行池不可用，多起点回退串行：%s', poolErr.message);
         nWorkers = 1;
+    end
+end
+% 1.6.0：每个 worker 限 1 个 BLAS 线程。
+% 实测（本机 24 逻辑核，8 worker，12 状态刚性级联，每档 5 次取中位）：
+%   串行(8 线程) 2.53 s → parfor(默认线程) 0.81 s（3.1x）→ parfor+1 线程/worker 0.52 s（4.9x）。
+% 8 个 worker 各自再开 8 个 BLAS 线程 = 64 线程抢 24 核，纯属自伤。
+% maxNumCompThreads 只影响 MATLAB 内部的分块并行，不改变运算种类，结果仍逐位一致。
+if nWorkers > 1
+    try
+        pctRunOnAll('maxNumCompThreads(1);');
+    catch
+        % 无 Pool / 旧版本：少一层优化，不影响正确性。
     end
 end
 

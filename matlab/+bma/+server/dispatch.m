@@ -102,6 +102,57 @@ switch lower(char(method))
         result = doc;
         result.run_dir = bma.util.relPath(ctx.workDir, ctx.runDirAbs);
 
+    case 'literature.equations'
+        % Render equation regions of a PDF whose formula layer is unreliable.
+        fn = requireFn('bma.io.extractPdfMath');
+        requireField(params, 'path');
+        ctx = ensureRun(ctx, params);
+        src = resolveInputPath(ctx, params.path);
+        if ~isfile(src)
+            error('bma:io:fileNotFound', 'Literature file not found: %s', src);
+        end
+        docId = '';
+        if isfield(params, 'doc_id') && ~isempty(params.doc_id)
+            docId = lower(regexprep(char(params.doc_id), '[^a-zA-Z0-9]+', '-'));
+            docId = regexprep(docId, '^-+|-+$', '');
+        end
+        if isempty(docId)
+            [~, base] = fileparts(src);
+            docId = lower(regexprep(char(base), '[^a-zA-Z0-9]+', '-'));
+            docId = regexprep(docId, '^-+|-+$', '');
+        end
+        if isempty(docId)
+            docId = 'doc';
+        end
+        opts = struct();
+        if isfield(params, 'pages') && ~isempty(params.pages)
+            opts.Pages = char(params.pages);
+        end
+        if isfield(params, 'dpi') && ~isempty(params.dpi)
+            opts.Dpi = params.dpi;
+        end
+        if isfield(params, 'max_crops') && ~isempty(params.max_crops)
+            opts.MaxCrops = params.max_crops;
+        end
+        if isfield(params, 'max_pages') && ~isempty(params.max_pages)
+            opts.MaxPages = params.max_pages;
+        end
+        if isfield(params, 'scan_crops') && ~isempty(params.scan_crops)
+            opts.ScanCrops = logical(params.scan_crops);
+        end
+        docDir = fullfile(ctx.runDirAbs, 'literature', docId);
+        outDir = fullfile(docDir, 'equations');
+        result = fn(src, outDir, opts);
+        result.doc_id = docId;
+        result.doc_dir = bma.util.relPath(ctx.workDir, docDir);
+        result.out_dir = bma.util.relPath(ctx.workDir, outDir);
+        for f = {'report_path', 'manifest_path', 'equations_path'}
+            if isfield(result, f{1}) && ~isempty(result.(f{1}))
+                result.(f{1}) = bma.util.relPath(ctx.workDir, result.(f{1}));
+            end
+        end
+        result.run_dir = bma.util.relPath(ctx.workDir, ctx.runDirAbs);
+
     case 'blind.start'
         ctx = ensureRun(ctx, params);
         requireField(params, 'primary_path');
@@ -1134,7 +1185,8 @@ function m = dispatchableMethods()
 m = {'server.ping', 'server.info', 'server.stop', 'server.cancel', 'dev.eval', 'test.run', ...
     'run.init', 'run.list', 'run.info', 'run.import_artifact', 'run.waive_gate', ...
     'kb.list', 'kb.search', 'kb.get', ...
-    'literature.ingest', 'blind.start', 'blind.note', 'blind.check', 'blind.reveal', ...
+    'literature.ingest', 'literature.equations', ...
+    'blind.start', 'blind.note', 'blind.check', 'blind.reveal', ...
     'spec.validate', 'evidence.check', 'model.build', 'model.analyze', ...
     'model.simulate', 'pde.simulate', 'advanced.solve', 'model.simulate_cases', 'fit.estimate', 'fit.profile', ...
     'fit.sensitivity', 'fit.identifiability', 'validate.model_selection', ...

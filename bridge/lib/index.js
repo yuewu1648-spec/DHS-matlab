@@ -35,6 +35,7 @@ const IDLE_SHUTDOWN_MS = idleShutdownMs()
  */
 const HEAVY_METHODS = new Set([
   'literature.ingest',
+  'literature.equations',
   'blind.start',
   'blind.note',
   'blind.reveal',

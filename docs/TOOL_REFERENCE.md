@@ -1,6 +1,6 @@
 # 工具参考（bma_* ↔ MATLAB RPC）
 
-DSH agent 通过 25 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂结构用 JSON 字符串（`*_json`）传递；`work_dir` 默认会话工作目录。所有工具都声明了自带超时（30s–40min）。
+DSH agent 通过 26 个工具调用 MATLAB（25 个 `bma_*` + `matlab_status`）。工具参数中的复杂结构用 JSON 字符串（`*_json`）传递；`work_dir` 默认会话工作目录。所有工具都声明了自带超时（30s–40min）。
 
 ## 文件式 JSON-RPC 协议（bridge ↔ MATLAB）
 
@@ -39,6 +39,7 @@ DSH agent 通过 25 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 | 23 | `bma_blind_check` | `blind.check` | 盲建模台账：goal（含 ambiguities）/ coupled_species / equivalence / identifiability / references / round / freeze / stop | `run_dir, action, goal_json?/coupled_species_json?/equivalence_json?/actions_json?/round_json?/models_json?/references_dir?/references_json?/from_primary?/verdict?/note?` | BL-1..BL-4 门状态、coverage、rounds、issues、can_stop+reasons、freeze/stop 结果、summary_path |
 | 24 | `bma_blind_reveal` | `blind.reveal` | stop 后解封主文献 + 8 维模型对照 | `run_dir, action`（reveal / compare）, `comparison_json?, reason?` | 全文 doc/路径（reveal）；model_comparison.md/json（compare） |
 | 25 | `bma_evidence_check` | `evidence.check` | 核验 evidence quote 是否在 run 的 `text.txt` 中逐字出现 | `spec_path, run_dir` | checked/verified/missing/skipped/invalid、逐条 status/doc_id/text_path/suggestion |
+| 26 | `bma_literature_equations` | `literature.equations` | 公式层不可信时按页分类并把公式区域渲染成高 DPI 裁图（供 `read_image` 转录） | `path, doc_id?, run_dir?, pages?, dpi?, max_crops?, max_pages?, scan_crops?` | verdicts（clean/mojibake/structure_loss/two_column/scanned）、broken、裁图清单（id/page/bbox/pixels/text_guess）、`math_report.json`/`math_manifest.json`/`equations.md` 路径 |
 
 ## 其他 RPC 方法（内部/开发）
 
@@ -253,3 +254,11 @@ DSH agent 通过 25 个 `bma_*` 工具调用 MATLAB。工具参数中的复杂�
 - `bma_model_simulate` / `bma_advanced_solve` 返回 `figure_layouts`（若存在）与 `figure_layout_warnings`；`bma_literature_ingest` 不存在绘图不影响。
 - G7/G9：自写图在 exportgraphics 前调用 `bma.plot.checkFigure(fig)`；内置图检查 `figure_layout_warnings` 为空后才进入报告。
 - 回归：`matlab/tests/test_plot_layout.m`（越界 axes、裁剪数据、6 子图长中文标签 sidecar、phase bbox）。
+
+## 1.7.0 公式层恢复（PDF 公式裁图 + 多模态转录）
+
+- 新增第 26 个工具 `bma_literature_equations`（RPC `literature.equations`，heavy worker）：`path` 必填；可选 `doc_id`、`run_dir`、`pages`（1 基，如 `4-9`/`2,5,7`）、`dpi`（默认 400）、`max_crops`（默认 24）、`max_pages`、`scan_crops`。产物写到 `<run_dir>/literature/<doc_id>/equations/`：`crops/*.png`、`math_report.json`、`math_manifest.json`、`equations.md`。
+- `bma_literature_ingest` 对 PDF 默认自动跑一次公式层诊断（`Equations="auto"`；`never` 关闭，`EquationPages/EquationDpi/MaxEquationCrops` 可调），返回 `math_ok/math_broken/math_verdicts/math_crop_count/math_crops/math_report_path/math_manifest_path/math_equations_path/math_dir/math_warnings`；`math_broken=true` 时 warnings 明确要求逐张 `read_image` 转录、禁止用 `text.txt` 的公式文本。
+- 页级 verdict：`clean_text` / `math_text_layer` / `two_column_math` / `formula_structure_loss`（LaTeX \overbrace 碎片 `}\|`、或被拆成 ≥5 行的碎片块）/ `text_layer_mojibake`（Latin-1 乱码 ≥8 或控制码 ≥6）/ `scanned_no_text`（每页 <80 字符）；`math_report.json.broken` 为前三类任一命中。
+- 裁图：先按 gutter 切栏（有文本层用块几何，扫描件用 72 dpi 像素投影 + 上中下三段投票），公式块按 400 dpi 渲染；高度 > `max_band_points`（420 pt）的 ODE 方程组自动分段并带重叠；无文本层页面可用 `scan_crops` 按栏切块。
+- 兼容：MINOR；新增工具 + ingest 新增可选参数与返回字段，旧工具名/必填参数/返回结构不变，`bma.modelSpec.v1` 不变。

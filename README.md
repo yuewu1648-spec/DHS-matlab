@@ -16,7 +16,7 @@ BioModel-MATLAB 是一个面向生物系统建模的端到端 agent：读取给�
 
 - [架构](#架构)
 - [快速开始](#快速开始)
-- [工具一览（25）](#工具一览25)
+- [工具一览（26）](#工具一览26)
 - [已实现能力](#已实现能力)
 - [工作流与质量门](#工作流与质量门)
 - [Python 编排层 pybma](#python-编排层-pybma)
@@ -31,7 +31,7 @@ BioModel-MATLAB 是一个面向生物系统建模的端到端 agent：读取给�
 用户（DSH Web GUI / 自动化脚本）
         │
         ├── DSH preset「MATLAB 生物系统建模」
-        │         │ 25 个工具（24 个 bma_* + matlab_status）
+        │         │ 26 个工具（25 个 bma_* + matlab_status）
         │         ▼
         │   bridge（Node 插件，文件式 JSON-RPC 客户端）
         │         │
@@ -56,7 +56,7 @@ BioModel-MATLAB 是一个面向生物系统建模的端到端 agent：读取给�
 ```
 
 - **DSH preset**：面向对话的建模工作流（G0–G9、BLIND-LIT B0–B8），带 5 个技能与强制质量门。
-- **bridge**：把 25 个工具映射到 MATLAB RPC，有 `control` / `heavy worker` 双进程和空闲回收。
+- **bridge**：把 26 个工具映射到 MATLAB RPC，有 `control` / `heavy worker` 双进程和空闲回收。
 - **pybma**：不重实现科学计算，只负责调度、并发、缓存、索引与运行摘要；MATLAB 仍是唯一计算与校验真相源。
 
 ## 快速开始
@@ -125,14 +125,14 @@ python -m pybma run tasks.json --n 4 --work-root .pybma-run --dag --adaptive --r
 
 详见 [docs/PY_ORCHESTRATION.md](docs/PY_ORCHESTRATION.md)。
 
-## 工具一览（25）
+## 工具一览（26）
 
-共 **25 个工具**：24 个 `bma_*` + `matlab_status`。参数与返回结构见 [docs/TOOL_REFERENCE.md](docs/TOOL_REFERENCE.md)。
+共 **26 个工具**：25 个 `bma_*` + `matlab_status`。参数与返回结构见 [docs/TOOL_REFERENCE.md](docs/TOOL_REFERENCE.md)。
 
 | 类别 | 工具 |
 |---|---|
 | 服务与运维 | `matlab_status` `bma_cancel` `bma_artifact_import` `bma_gate_waive` |
-| 文献 / 证据 | `bma_literature_ingest` `bma_evidence_check` `bma_blind_start` `bma_blind_note` `bma_blind_check` `bma_blind_reveal` |
+| 文献 / 证据 | `bma_literature_ingest` `bma_literature_equations` `bma_evidence_check` `bma_blind_start` `bma_blind_note` `bma_blind_check` `bma_blind_reveal` |
 | 知识库 | `bma_kb_search` `bma_kb_get` |
 | 规格 / 结构 / 仿真 | `bma_model_validate` `bma_model_analyze` `bma_model_simulate` `bma_model_simulate_cases` `bma_pde_simulate` `bma_advanced_solve` |
 | 拟合 / 辨识 | `bma_model_fit` `bma_model_identifiability` `bma_model_sensitivity` `bma_model_selection` |
@@ -149,7 +149,7 @@ python -m pybma run tasks.json --n 4 --work-root .pybma-run --dag --adaptive --r
 | 参数估计 | 有界多起点 `lsqnonlin`（失败退 `fmincon`）、SE / 95% CI、R² / RMSE / NRMSE / AICc / BIC / loglik；`time_unit` 自动换算；多起点分批并行；wall-clock 超时转 fmincon |
 | 可辨识性与验证 | 灵敏度矩阵秩、Fisher 信息、参数相关 / 条件数、剖面似然、Sobol 全局敏感性；k-fold 交叉验证、残差诊断、AICc 模型选择；不可辨识参数不给虚假 CI |
 | 交付 | 自包含 HTML + Markdown 报告（方程、参数证据表、假设、拟合 / 可辨识性、验证、图、局限、复现命令、质量门豁免）、模型卡、独立 MATLAB 代码、可选 SimBiology 导出；`extra_sections` 内嵌图片；文献图复现矩阵 |
-| 文献与证据 | PDF/DOCX/TXT/MD/HTML → 章节 / 句子 / 数值事实（值 + 单位 + 上下文 + 偏移）/ 表格；PyMuPDF 位图 + 矢量图渲染与纯 MATLAB 回退；`bma_evidence_check` 把每条 quote 回原文逐字核验；DOI 摘要与文本回退 |
+| 文献与证据 | PDF/DOCX/TXT/MD/HTML → 章节 / 句子 / 数值事实（值 + 单位 + 上下文 + 偏移）/ 表格；PyMuPDF 位图 + 矢量图渲染与纯 MATLAB 回退；公式层不可信时自动把公式区域渲染成高 DPI 裁图（`equations.md` 转录桩，供 `read_image` 转 LaTeX）；`bma_evidence_check` 把每条 quote 回原文逐字核验；DOI 摘要与文本回退 |
 | BLIND-LIT | 只用主文献摘要 + 全部参考文献建模：两层封印（run + 工作区 SHA-256 登记）、逐篇 note + quote 硬核验、round/freeze/stop 台账、伪修复拒绝、可选解封与 8 维对照 |
 | 知识库 | 13 个机制 archetype + 14 条第一性原理 + 单位表（84 单位 / 20 量纲）+ 本体，均可被 `bma_kb_*` 检索并作为 spec 起点 |
 | Python 编排 | `pybma`：并发池、DAG 依赖、内容寻址缓存、自适应派发、台账 / digest / SQLite 索引、残留服务器回收 |
@@ -193,7 +193,7 @@ python -m pybma run tasks.json --n 4 --work-root .pybma-run --dag --adaptive --r
 |---|---|
 | `matlab/+bma/` | MATLAB 核心包：spec / model / fit / validate / plot / report / io / run / kb / server / pde / blind / evidence / advanced / codegen / simbiology / util |
 | `matlab/tests/` | 45 个单元 / 集成 / 契约测试，入口 `run_all_tests.m` |
-| `bridge/` | DSH bundle：25 个工具、文件式 RPC、preset、5 个 skills（workflow / blind / fit / report / troubleshooting） |
+| `bridge/` | DSH bundle：26 个工具、文件式 RPC、preset、5 个 skills（workflow / blind / fit / report / troubleshooting） |
 | `pybma/` | Python 编排层：协议客户端、并发池、DAG、缓存、台账、索引、digest |
 | `kb/` | 知识库：13 archetype + 14 principles + `units.json` + `ontology.json` |
 | `spec/examples/` | 3 个模型规格样例 + 合成数据 + 真值 |
@@ -236,7 +236,7 @@ python -m pybma run tasks.json --n 4 --work-root .pybma-run --dag --adaptive --r
 |---|---|
 | [docs/DESIGN.md](docs/DESIGN.md) | 架构、模型规格、RPC 协议、模块契约、验收标准 |
 | [docs/USAGE.md](docs/USAGE.md) | 安装、preset 使用、故障排查、手动验收 |
-| [docs/TOOL_REFERENCE.md](docs/TOOL_REFERENCE.md) | 25 个工具与 MATLAB 方法参考 |
+| [docs/TOOL_REFERENCE.md](docs/TOOL_REFERENCE.md) | 26 个工具与 MATLAB 方法参考 |
 | [docs/MODELING_METHODOLOGY.md](docs/MODELING_METHODOLOGY.md) | 建模方法论与质量门 |
 | [docs/BLIND_PROTOCOL.md](docs/BLIND_PROTOCOL.md) | BLIND-LIT 协议、数据模型、停止判据 |
 | [docs/PY_ORCHESTRATION.md](docs/PY_ORCHESTRATION.md) | pybma 编排层：协议、并发、缓存、命令 |

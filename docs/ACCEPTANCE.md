@@ -542,3 +542,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\fixtures\tools\convert
 | 工作区隔离 | `scripts/check_isolation.ps1` | **PASS**：两个独立工作区、agent 源码零改动、越界 `BMA_WORKSPACE_ESCAPE` 拒绝 |
 | Bundle | remove + install | **0.17.0 已安装（link 到检出目录）**；返回 restart-required，重启 DSH 后新会话生效 |
 | 版本 | VERSION/package/CHANGELOG/MANIFEST | **0.17.0 MINOR**；`bma.modelSpec.v1` 不变；旧 0.15/0.16 协议兼容 |
+
+### 7.27 1.7.0 公式层恢复（PDF 公式裁图 + 多模态转录，2026-12-06）
+
+| 验收项 | 方法 | 结果 |
+|---|---|---|
+| 坏公式层诊断 | `test_pdf_math`（22 页双栏 2002 论文） | **PASS**：`broken=true`，verdicts 含 `text_layer_mojibake`，12 张裁图（Eq. 1–10） |
+| 页过滤 | `Pages="6-7"` | **PASS**：`pages_scanned=2`，4 张裁图 |
+| ingest 集成 | `bma.io.ingest` 自动诊断 | **PASS**：`math_broken=true`、6 裁图、`equations.md`/`math_report.json` 落盘、warnings 含“公式层不可信” |
+| 干净 PDF 不误报 | 合成 fixture `paper.pdf` | **PASS**：`broken=false` |
+| 真实文献 | `bma_literature_equations` on `14_Ngoun_2026`（63 页 MMBE） | **PASS**：63/63 页；`broken=true`（structure_loss=4、mojibake=2、two_column=3）；18 张裁图；Eq. (2.3)–(2.5)、Eq. (2.6)–(2.11)、附录 (A.7)–(A.9) 裁图 400 dpi 清晰可读 |
+| 插件冒烟 | `bridge/test/plugin-smoke.mjs` | **PASS**：26/26 工具注册；MATLAB backend + spec validate |
+| 技能一致性 | `scripts/check_skills.ps1` | **PASS**：26/26 工具被技能引用，fail=0 |
+| 安装自检 | `scripts/check_agent.ps1` | **8/8 PASS**：VERSION 1.7.0 / package 1.7.0 / manifest 425 文件 / bundle 已安装 / MATLAB backend / 插件冒烟 / 工作区隔离 / 技能一致性 |
+| 工作区隔离 | `check_agent` 第 6 项 | **PASS**：两个独立工作区、agent 源码零改动、越界拒绝 |
+| Bundle | remove + install | **1.7.0 已安装（link 到检出目录）**；restart-required，重启 DSH 后新会话生效 |
+| 版本 | VERSION/package/CHANGELOG/MANIFEST | **1.7.0 MINOR**；`bma.modelSpec.v1` 不变；旧工具名/必填参数/返回字段不变 |
+| 全量 MATLAB 套件 | `run_all_tests` | **未执行**（本轮只跑 `test_pdf_math` 与 `check_agent`；其余 43 文件未回归） |

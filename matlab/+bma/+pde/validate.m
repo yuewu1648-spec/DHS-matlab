@@ -95,6 +95,19 @@ else
     if isempty(reacs)
         errors{end+1} = issue('BMA_PDE_INVALID', 'reactions', '原生 PDE 需要至少一个反应/源项');
     end
+    solverName = lower(char(getF(pde, 'solver', 'auto')));
+    if ~any(strcmp(solverName, {'toolbox', 'auto', 'stencil'}))
+        errors{end+1} = issue('BMA_PDE_INVALID', 'pde.solver', ...
+            'pde.solver 必须是 toolbox / auto / stencil（1.6.0 起 auto 会按规模选 stencil）');
+    end
+    g = getF(pde, 'grid', []);
+    if ~isempty(g)
+        if isstruct(g), g = getF(g, 'n', []); end
+        if ~isnumeric(g) || numel(g) < 2 || any(g < 4)
+            warnings{end+1} = issue('BMA_PDE_GRID', 'pde.grid.n', ...
+                'pde.grid.n 需为各维 >=4 的整数；否则按 mesh.hmax 推导网格', 'warning');
+        end
+    end
     bc = itemize(getF(pde, 'bc', []));
     for k = 1:numel(bc)
         typ = lower(char(getF(bc{k}, 'type', '')));
@@ -121,8 +134,14 @@ else
     end
 end
 if license('test', 'PDE_Toolbox') ~= 1
-    errors{end+1} = issue('BMA_PDE_TOOLBOX_UNAVAILABLE', 'pde', ...
-        'PDE Toolbox 未授权；请改用 1D MOL 或安装授权');
+    sName = lower(char(getF(getF(spec, 'pde', struct()), 'solver', 'auto')));
+    if ~strcmp(sName, 'stencil')
+        errors{end+1} = issue('BMA_PDE_TOOLBOX_UNAVAILABLE', 'pde', ...
+            'PDE Toolbox 未授权；请改用 1D MOL、pde.solver="stencil"，或安装授权');
+    else
+        warnings{end+1} = issue('BMA_PDE_TOOLBOX_UNAVAILABLE', 'pde', ...
+            'PDE Toolbox 未授权；pde.solver="stencil" 走自写显式格式，不依赖 Toolbox', 'warning');
+    end
 end
 report = pack(spec, errors, warnings);
 end
@@ -146,9 +165,12 @@ r.summary = struct('kind', 'pde', 'name', char(getF(spec, 'name', '')), ...
     'n_pde_species', numel(itemize(getF(spec, 'variables', []))));
 end
 
-function e = issue(code, path, message)
+function e = issue(code, path, message, severity)
+if nargin < 4 || isempty(severity)
+    severity = 'error';
+end
 e = struct('code', code, 'path', path, 'message', message, ...
-    'hint', '检查 pde 子树；原生 2D 见 docs/DESIGN.md §3.3。', 'severity', 'error');
+    'hint', '检查 pde 子树；原生 2D 见 docs/DESIGN.md §3.3。', 'severity', severity);
 end
 
 function tf = isScaling(x)

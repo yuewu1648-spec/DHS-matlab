@@ -7,7 +7,7 @@ function res = simulate(m, varargin)
 %
 % opts 支持（字段名大小写不敏感，未知字段忽略）：
 %   solver            'ode15s'（默认）/ 'ode45' / 'ode23s' / 'ode23t' / 'ode113'
-%   rtol / atol       相对/绝对容差（默认 1e-6 / 1e-9）
+%   rtol / atol       相对/绝对容差（默认 1e-6 / 1e-9；1.6.3 撤销 1.6.0 的 1e-7 收紧）
 %   time_end          覆盖仿真终止时间
 %   n                 输出时间点数量（默认 spec.time.n）
 %   tspan             [t0 tEnd] 或自定义时间向量（覆盖 time_end/n）

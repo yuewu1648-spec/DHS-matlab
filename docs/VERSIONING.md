@@ -1,4 +1,4 @@
-﻿# Version, update discipline & workspace isolation (agent 版本更新纪律与工作区隔离)
+# Version, update discipline & workspace isolation (agent 版本更新纪律与工作区隔离)
 
 本文件定义 BioModel-MATLAB agent 的**版本语义、发布流程、工作区隔离模型与回滚方式**。任何影响对外契约的改动都必须走本流程。
 
@@ -99,4 +99,8 @@
  记录在 un 输出中（只增字段）。
 - **0.20.0（pybma 自适应派发，MINOR）**：新增 `pybma/schedule.py`（`CostModel`/`lpt_order`/`makespan`/`plan_batch`）与 `pybma plan --tasks` / `pybma run --adaptive`；`journal` 记录增加 `method`/`params_key`（只增字段）；MATLAB 代码、`bma_*` 工具面与 `bma.modelSpec.v1` 不变。
 - **0.19.0（pybma 编排层，MINOR）**：新增 `pybma/` Python 包（客户端/并发池/任务策略/产物索引/遥测/台账）与 `scripts/pybma_*.py` 基准脚本；MATLAB 代码、`bma_*` 工具名与参数、`bma.modelSpec.v1` 均不变；新增 `docs/PY_ORCHESTRATION.md`。`pybma` 自带独立版本号（0.1.0），与 agent 版本解耦；其 CLI 与 `bma_*` 工具互不依赖（同一 `.bma/server` 文件协议）。
+- **1.6.0（场计算后端策略 + dt 收紧，MINOR）**：新增 `bma.compute.gpuProbe`/`cfl`/`plan` 与 `bma.pde.stencil`/`stencilRun`（显式 2D/3D 场引擎，CPU/GPU）；`pde.solver` 增加可选值 `stencil`，`auto` 从"等同 toolbox"改为真正按规模/CFL/显存选择（`toolbox` 仍是 1.5.0 原路径），新增可选 `pde.grid.n`；返回只增 `res.plan`；`bma_model_simulate` 默认 `rtol` 1e-6→1e-7（`atol` 仍 1e-9）、原生 PDE 设 `RelTol=1e-7/AbsTol=1e-9` 且默认输出点 51→201、显式场按 CFL 45% 取步；`bma_model_fit` 多起点并行每 worker 限 1 个 BLAS 线程（实测 3.1×→4.9×，结果仍逐位一致）。`bma_*` 工具名/必填参数不变，`bma.modelSpec.v1` 不变。
+- **1.6.1（PDE 时间预算，PATCH）**：`bma_pde_simulate` 的 `max_seconds` 默认 300→1800、RPC `timeoutMs` 30→90 分钟；`res.budget` 只增 `enforced`（toolbox=false，stencil=true）；超时告警文案明确"可能是未收敛中间态"。工具名/必填参数/`bma.modelSpec.v1` 均不变。
+- **1.6.3（撤销 dt 收紧，PATCH）**：`bma_model_simulate` 默认 `rtol` 回到 1e-6；原生 PDE 不再默认覆盖 `SolverOptions`（仅在显式传 `rtol/atol` 时设置）；`bma.compute.cfl` 默认 safety 0.45→0.9。PDE 输出点数 51→201 保持不变。工具名/必填参数/spec 均不变。
 - **知识库**：archetype/principle 的 `id` 稳定；删除或重命名按 MINOR 记录在 CHANGELOG。
+- **1.7.0（公式层恢复，MINOR）**：新增工具 `bma_literature_equations`（RPC `literature.equations`，共 26 个工具）与 MATLAB 函数 `bma.io.extractPdfMath`；`bma.io.ingest` 新增 MATLAB 层可选参数 `Equations`（auto/always/never）、`EquationPages`、`EquationDpi`、`MaxEquationCrops`，返回只增 `math_ok/math_broken/math_verdicts/math_crop_count/math_crops/math_pages_scanned/math_pages_total/math_report_path/math_manifest_path/math_equations_path/math_dir/math_warnings`；新增产物 `<run_dir>/literature/<doc>/equations/`（crops + math_report.json + math_manifest.json + equations.md）。工具名/必填参数/旧返回字段不变，`bma.modelSpec.v1` 不变。

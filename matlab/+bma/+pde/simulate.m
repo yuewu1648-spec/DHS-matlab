@@ -51,9 +51,9 @@ end
 if license('test', 'PDE_Toolbox') ~= 1
     error('bma:pdeToolbox:noLicense', 'PDE Toolbox 未授权；请改用 MOL（pde.dim=1）或安装授权。');
 end
-solverName = lower(char(getF(pde, 'solver', 'toolbox')));
-if ~any(strcmp(solverName, {'toolbox', 'auto'}))
-    error('bma:pdeToolbox:badSolver', 'pde.solver 必须是 "toolbox" 或 "auto"');
+solverName = lower(char(getF(pde, 'solver', 'auto')));
+if ~any(strcmp(solverName, {'toolbox', 'auto', 'stencil'}))
+    error('bma:pdeToolbox:badSolver', 'pde.solver 必须是 "toolbox"/"auto"/"stencil"');
 end
 vars = itemize(getF(spec, 'variables', []));
 params = itemize(getF(spec, 'parameters', []));
@@ -88,6 +88,64 @@ geometry = lower(char(getF(domain, 'geometry', '')));
 is3d = dim == 3;
 imported = false;
 meshProvided = false;
+
+% ---- 1.6.0 backend plan: explicit stencil (GPU/CPU) vs implicit Toolbox ----
+% Decided before any meshing: if the plan says stencil we never call
+% createpde/generateMesh at all. pde.solver="toolbox" keeps the 1.5.0 path
+% byte-for-byte; "auto" (default) and "stencil" consult bma.compute.plan.
+planInfo = struct('backend', 'pde_toolbox', 'rules', {{}}, 'dt', Inf, ...
+    'est_steps', NaN, 'est_seconds', NaN, 'gpu_used', false, 'warnings', {{}});
+if ~strcmp(solverName, 'toolbox')
+    steadyEarly = logical(getF(pde, 'steady', false));
+    if isfield(opts, 'steady') && ~isempty(opts.steady)
+        steadyEarly = logical(opts.steady);
+    end
+    [gL, gN, geomOk] = gridEstimate(pde, dim, domain);
+    if geomOk
+        Dvec = diffusionVector(pde, species, parValues, parIndex, N);
+        u0v = initialVector(vars, parIndex, parValues, N);
+        [tSpan0, nOut0] = timeSpanOf(spec, opts);
+        prefer = '';
+        if strcmp(solverName, 'stencil')
+            prefer = 'stencil';
+        end
+        req = struct('dim', dim, 'geometry', geometry, 'dof', prod(gN) * N, ...
+            'n_species', N, 'steady', steadyEarly, 'need_fit', ...
+            logical(getF(opts, 'need_fit', false)), ...
+            'dx_min', min(gL ./ gN), 'diffusivities', Dvec, ...
+            't_end', tSpan0(2) - tSpan0(1), ...
+            'budget_seconds', getNum(opts, 'budget_seconds', 120), ...
+            'budget_steps', getNum(opts, 'budget_steps', 2e5), 'prefer', prefer);
+        planInfo = bma.compute.plan(req);
+        if any(strcmp(planInfo.backend, {'stencil_gpu', 'stencil_cpu'}))
+            [S, rateFuns] = buildSource(spec, vars, params, reacs, species, parValues, parIndex);
+            srcDiag = containers.Map('KeyType', 'char', 'ValueType', 'double');
+            srcDiag('clamped_states') = 0;
+            srcDiag('nonfinite_source') = 0;
+            srcFcn = @(u) localSource([], struct('u', u), S, rateFuns, N, srcDiag);
+            runDir0 = char(getF(opts, 'run_dir', ''));
+            workDir0 = char(getF(opts, 'work_dir', ''));
+            if isempty(workDir0), workDir0 = bma.util.projectRoot(); end
+            if isempty(runDir0)
+                runDir0 = fullfile(workDir0, '.bma', 'pde', char(getF(spec, 'name', 'pde')));
+            end
+            cfgS = struct('species', {species}, 'units', {speciesUnits}, ...
+                'u0', u0v, 'src', srcFcn, 'D', Dvec, 'L', gL, 'n', gN, ...
+                'dim', dim, 'tspan', tSpan0, 'nout', nOut0, 'dt', planInfo.dt, ...
+                'bc', {itemize(getF(pde, 'bc', []))}, ...
+                'useGPU', strcmp(planInfo.backend, 'stencil_gpu'), ...
+                'probes', {itemize(getF(pde, 'probes', []))}, ...
+                'plan', planInfo, 'run_dir', runDir0, 'work_dir', workDir0, ...
+                'name', char(getF(spec, 'name', 'pde')), ...
+                'geometry', geometry, ...
+                'max_dof', getNum(opts, 'max_dof', 50000), ...
+                'max_seconds', getNum(opts, 'max_seconds', 1800), ...
+                'max_steps', getNum(opts, 'budget_steps', 2e5));
+            res = bma.pde.stencilRun(spec, cfgS);
+            return
+        end
+    end
+end
 switch geometry
     case 'rectangle'
         sz = getF(domain, 'size', []);
@@ -326,7 +384,7 @@ end
 tt = getF(spec, 'time', struct());
 tStart = double(getF(tt, 'start', 0));
 tEnd = double(getF(tt, 'end', 1));
-nT = double(getF(tt, 'n', 51));
+nT = double(getF(tt, 'n', 201));
 if isfield(opts, 'time_end') && ~isempty(opts.time_end)
     tEnd = double(opts.time_end);
 end
@@ -343,9 +401,29 @@ elseif isfield(pde, 'steady') && ~isempty(pde.steady)
     steady = logical(pde.steady);
 end
 tvec = linspace(tStart, tEnd, round(nT));
-warnings = {};
-budgetInfo = struct('advisory', true, 'max_seconds', getNum(opts, 'max_seconds', 300), ...
-    'elapsed_s', NaN, 'interruptible', false, ...
+% 1.6.0: tightened integrator tolerance (was the PDE Toolbox default 1e-6).
+% Smaller internal steps = better mass conservation on stiff reaction terms;
+% override with opts.rtol / opts.atol when a long run needs the speed back.
+% 1.6.3：撤销 1.6.0 的容差收紧，默认沿用 Toolbox 自身容差（相对 1e-6）。
+% 只有显式传 options.rtol / options.atol 时才覆盖。
+relTol = getNum(opts, 'rtol', NaN);
+absTol = getNum(opts, 'atol', NaN);
+tolWarn = {};
+if isfinite(relTol) || isfinite(absTol)
+    try
+        if isfinite(relTol)
+            model.SolverOptions.RelativeTolerance = relTol;
+        end
+        if isfinite(absTol)
+            model.SolverOptions.AbsoluteTolerance = absTol;
+        end
+    catch err
+        tolWarn{end+1} = sprintf('设置 SolverOptions 失败（%s），沿用 Toolbox 默认容差', err.message);
+    end
+end
+warnings = tolWarn;
+budgetInfo = struct('advisory', true, 'max_seconds', getNum(opts, 'max_seconds', 1800), ...
+    'elapsed_s', NaN, 'interruptible', false, 'enforced', false, ...
     'note', 'solvepde 没有回调/节点级续算接口，MATLAB 内部无法中断；硬预算请用 scripts/pde_watchdog.ps1（子进程 + 强制超时）');
 tSolve = tic;
 if steady
@@ -377,13 +455,15 @@ if size(U, 3) ~= numel(tvec)
     tvec = linspace(tStart, tEnd, size(U, 3));
 end
 elapsed = toc(t0);
-maxSeconds = getNum(opts, 'max_seconds', 300);
+maxSeconds = getNum(opts, 'max_seconds', 1800);
 budgetInfo.advisory = true;
 budgetInfo.max_seconds = maxSeconds;
 budgetInfo.elapsed_s = toc(tSolve);
 if elapsed > maxSeconds
     warnings{end+1} = sprintf(['PDE Toolbox 求解耗时 %.1f s，超过 max_seconds=%.1f s；' ...
-        '结果仍返回。solvepde 内部不可中断，硬预算请用 scripts/pde_watchdog.ps1。'], elapsed, maxSeconds);
+        '结果仍返回且可能是未收敛的中间态（res.budget.enforced=false）。' ...
+        'solvepde 内部没有回调，无法在进程内中断；要硬预算请用 scripts/pde_watchdog.ps1' ...
+        '（子进程 + 强杀），或直接给 max_seconds 设更大值。'], elapsed, maxSeconds);
 end
 srcInfo = struct('clamped_states', srcDiag('clamped_states'), ...
     'nonfinite_source', srcDiag('nonfinite_source'));
@@ -499,6 +579,7 @@ res.stats = struct('nodes', nNodes, 'elements', nElems, 'elapsed_s', elapsed, ..
     'max_dof', maxDof, 'steady', steady);
 res.budget = budgetInfo;
 res.diagnostics = srcInfo;
+res.plan = planInfo;
 res.outputs = {};
 for k = 1:numel(probeOut)
     p = probeOut{k};
@@ -513,6 +594,90 @@ if isfield(opts, 'work_dir') && ~isempty(workDir)
     catch
     end
 end
+end
+
+% =========================================================================
+% 1.6.0 helpers for the backend plan / stencil path
+% =========================================================================
+function [L, n, ok] = gridEstimate(pde, dim, domain)
+%L, n, ok  Uniform-box grid implied by pde.grid.n or mesh.hmax.
+L = []; n = []; ok = false;
+geom = lower(char(getF(domain, 'geometry', '')));
+switch geom
+    case 'rectangle'
+        sz = getF(domain, 'size', []);
+        if isempty(sz), sz = getF(getF(domain, 'extent', struct()), 'value', []); end
+        if isnumeric(sz) && numel(sz) == 2, L = sz(:)'; else, return; end
+    case 'box'
+        sz = getF(domain, 'size', []);
+        if isempty(sz), sz = getF(getF(domain, 'extent', struct()), 'value', []); end
+        if isnumeric(sz) && numel(sz) == 3, L = sz(:)'; else, return; end
+    otherwise
+        return
+end
+if dim == 2 && numel(L) == 3, L = L(1:2); end
+if dim == 3 && numel(L) == 2, return; end
+g = getF(pde, 'grid', []);
+if isstruct(g), g = getF(g, 'n', []); end
+if isnumeric(g) && numel(g) >= dim
+    n = max(4, round(double(g(1:dim))));
+    ok = true;
+    return
+end
+mesh = getF(pde, 'mesh', struct());
+hmax = getF(mesh, 'hmax', []);
+if isstruct(hmax), hmax = getF(hmax, 'value', []); end
+if isempty(hmax) || ~isnumeric(hmax) || ~isscalar(hmax) || hmax <= 0
+    n = 40 * ones(1, dim);
+else
+    n = max(8, ceil(L(1:dim) / hmax));
+end
+ok = true;
+end
+
+function D = diffusionVector(pde, species, parValues, parIndex, N)
+D = zeros(N, 1);
+diff = itemize(getF(pde, 'diffusion', []));
+for k = 1:numel(diff)
+    sid = char(getF(diff{k}, 'species', ''));
+    ci = find(strcmp(species, sid), 1);
+    if isempty(ci), continue; end
+    coeff = getF(diff{k}, 'coeff', '');
+    if ischar(coeff) && isKey(parIndex, coeff)
+        D(ci) = parValues(parIndex(coeff));
+    end
+end
+end
+
+function u0 = initialVector(vars, parIndex, parValues, N)
+u0 = zeros(N, 1);
+for i = 1:N
+    ini = getF(vars{i}, 'initial', struct());
+    if isstruct(ini) && isfield(ini, 'param') && ~isempty(ini.param)
+        pid = char(ini.param);
+        if isKey(parIndex, pid), u0(i) = parValues(parIndex(pid)); end
+    else
+        v = getF(ini, 'value', 0);
+        if isnumeric(v) && isscalar(v) && isfinite(v), u0(i) = double(v); end
+    end
+end
+end
+
+function [tSpan, nOut] = timeSpanOf(spec, opts)
+tt = getF(spec, 'time', struct());
+t0 = double(getF(tt, 'start', 0));
+t1 = double(getF(tt, 'end', 1));
+nOut = getF(tt, 'n', []);
+if isfield(opts, 'time_end') && ~isempty(opts.time_end)
+    t1 = double(opts.time_end);
+end
+if isfield(opts, 'n') && ~isempty(opts.n)
+    nOut = double(opts.n);
+end
+if isempty(nOut) || ~isnumeric(nOut) || ~isscalar(nOut) || ~isfinite(nOut)
+    nOut = 201;   % 1.6.0: the implicit default was 51
+end
+tSpan = [t0 t1];
 end
 
 % =========================================================================
