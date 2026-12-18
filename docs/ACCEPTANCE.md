@@ -559,3 +559,71 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\fixtures\tools\convert
 | Bundle | remove + install | **1.7.0 已安装（link 到检出目录）**；restart-required，重启 DSH 后新会话生效 |
 | 版本 | VERSION/package/CHANGELOG/MANIFEST | **1.7.0 MINOR**；`bma.modelSpec.v1` 不变；旧工具名/必填参数/返回字段不变 |
 | 全量 MATLAB 套件 | `run_all_tests` | **未执行**（本轮只跑 `test_pdf_math` 与 `check_agent`；其余 43 文件未回归） |
+
+### 7.28 1.7.1 一致性收口（persona/文档追平 0.18–1.7，2026-12-15）
+
+| 验收项 | 方法 | 结果 |
+|---|---|---|
+| persona 公式层 | G1 增加 `math_broken=true` → `equations/crops` + `read_image` 规则；补充 `bma_literature_equations` 工具说明 | **PASS**：与 bio-modeling-workflow / troubleshooting 公式层硬规则一致 |
+| persona 证据门 | G5 增加 `bma_model_validate` warnings 与 `bma_evidence_check` 逐字核验 | **PASS**：与 0.18.0 证据工具、definition-of-done 一致 |
+| 禁止擅自降维 | G7/G8/工具说明去除“改用 MOL/降维”“需先降维为 1D MOL”，改为经用户明确同意后显式观测/降阶模型；原生 PDE 说明补 `compute.plan`/stencil | **PASS**：与 1.6.2 硬规则及 `docs/MODELING_METHODOLOGY.md` 一致 |
+| 子代理/工具面 | 补充 delegation 组与 `bma_literature_equations`/`bma_evidence_check`；盲建标题去掉 `0.15.0` | **PASS**：preset YAML 可被 DSH 安装解析（bundle 1.7.1 applied） |
+| README | 测试数 45→48；原生 PDE 拟合限制改为“经同意后显式观测/降阶模型”；能力表补子代理委派 | **PASS** |
+| VERSIONING | 修复 0.19–1.1 缺字/乱码，按版本顺序补齐 1.1.1/1.2–1.6.3/1.7.0；工具数 25→26 | **PASS**：条目无缺字、版本连续 |
+| TOOL_REFERENCE | 新增 1.5.0/1.6.x 章节；同步 `bma_model_simulate`/`bma_pde_simulate`/`bma_model_fit`/`bma_blind_start` 选项 | **PASS** |
+| DESIGN | 新增 §1.1 当前平台层（26 工具/pybma/委派/公式层/硬约束）；修正原生 PDE 拟合段落 | **PASS** |
+| skill 一致性 | `scripts/check_skills.ps1` | **PASS**：5 skills、26/26 工具覆盖、fail=0 warn=0 |
+| 安装自检 | `scripts/check_agent.ps1` | **PASS**：8/8；VERSION/package 1.7.1；manifest 425 文件 modified=0；MATLAB backend；插件冒烟；工作区隔离；技能一致性 |
+| Bundle | remove + install | **1.7.1 已安装（link 到检出目录）**；plugin_manager 返回 applied |
+| 版本 | VERSION/package/CHANGELOG/MANIFEST | **1.7.1 PATCH**；无工具名/必填参数/返回字段变化，`bma.modelSpec.v1` 不变 |
+
+> 备注：0.18–1.6 的发布记录未在本文件逐节追加；相应变更见 `CHANGELOG.md` 与 1.7.0/1.7.1 的测试/验收记录。1.7.0 的 MATLAB 全量套件当时未执行，当前可用 `scripts\matlab_batch.ps1 -Filter test_`（48 个测试文件）复跑。
+
+### 7.29 1.7.2 BLIND-LIT 公式裁图封印补漏（2026-12-15）
+
+| 验收项 | 方法 | 结果 |
+|---|---|---|
+| 直接路径 | `test_blind_equations_seal.m`：盲建启动后 `bma.io.extractPdfMath(pdf, ..., 'RunDir', runDir)` | **PASS**：抛 `BMA_SEALED`，且未创建 `equations/` 目录 |
+| 工具路径 | 同一测试：`bma.server.dispatch('literature.equations', path=主文献 PDF, run_dir=盲建 run)` | **PASS**：抛 `BMA_SEALED`，不产生 crops/equations.md |
+| 正常路径 | 非盲建调用不传 `RunDir`（`test_pdf_math.m`） | **PASS**：1.7.0 公式裁图测试仍通过 |
+| 文档/技能 | `docs/BLIND_PROTOCOL.md`、blind skill、工具描述 | **PASS**：明确公式裁图工具同样受封印 |
+| 工具名/参数 | 无变化 | **PASS**；`bma.modelSpec.v1` 不变 |
+| 全量 MATLAB 套件 | `scripts\matlab_batch.ps1 -Filter test_`（49 文件） | **47/49 PASS（559.0 s）**；`test_io_figures`/`test_pdf_math` 失败原因是当前 DSH Python 缺 PyMuPDF（`python_unavailable`），与 1.7.2 代码无关。设置 `BMA_PYTHON` 指向已装 PyMuPDF 的 conda 环境后，这两项单独复跑均 **PASS**（10.7 s 各） |
+| 安装自检 | `scripts/check_agent.ps1` | **8/8 PASS**：VERSION/package 1.7.2、manifest 426 文件 modified=0、MATLAB backend、插件冒烟、工作区隔离、技能一致性 |
+| Bundle | remove + install | **1.7.2 已安装（link 到检出目录）**；返回 restart-required，新会话生效 |
+| 版本 | VERSION/package/CHANGELOG/MANIFEST | **1.7.2 PATCH**；工具名/必填参数/返回字段不变，`bma.modelSpec.v1` 不变 |
+
+### 7.30 1.8.0 BLIND-LIT 嵌套小/大自检（2026-12-15）
+
+| 验收项 | 方法 | 结果 |
+|---|---|---|
+| 小自检最低 5 轮 | `test_blind_protocol.m`：5 个干净小自检、4 个大自检（每个大自检前有新的干净小自检） | **PASS**：stop 放行且 `small_rounds_completed>=5`、`large_rounds_completed>=4` |
+| error 修复不占轮次 | `test_blind_nested_rounds.m`：失败/带 open error 的 small 提交 | **PASS**：`counted=false`，`small_rounds_completed` 不增加；修复后干净轮次计数 |
+| 大自检嵌套约束 | 大自检前无干净小自检 | **PASS**：`bma:blind:large_unframed` |
+| 小自检不能处理 impossible | small + `level:impossible`/`impossible` issue | **PASS**：`bma:blind:scope_invalid` |
+| impossible 必须尝试重建 | large 关闭 impossible 但 `rebuild_attempts=0` | **PASS**：`bma:blind:issue_invalid`；补 `rebuild_attempts=1` 后计数 |
+| 口头重建被拒 | large 关闭 impossible 且 `rebuild_attempts=1`，但无 hash 变化的新 `model_specs` | **PASS**：`bma:blind:model_unchanged` |
+| 推倒重建 | `fix_kind:"rebuild"` + 新 spec hash | **PASS**：大自检计数，`model_rebuilds>=1` |
+| 插件冒烟 | `bridge/test/plugin-smoke.mjs`（5 small + 4 large，嵌套） | **PASS**：`SMOKE OK`；24 工具生命周期正常 |
+| 全量 MATLAB 套件 | `run_all_tests`（50 文件，设置 `BMA_PYTHON` 指向含 PyMuPDF 的环境） | **50/50 PASS，759.4 s**（含 `test_blind_protocol` 17.3 s、`test_blind_nested_rounds` 1.4 s） |
+| 兼容性 | 旧 0.15–0.17 协议 | 按旧 `rounds`/`min_rounds` 分支，不被新最小轮数追溯阻塞 |
+| 技能一致性 | `scripts/check_skills.ps1` | **PASS**：5 skills、26/26 工具、fail=0 warn=0；B5 详细规则移入 `references/bl-nested.md` |
+| 安装自检 | `scripts/check_agent.ps1` | **8/8 PASS**：VERSION/package 1.8.0、manifest 428 文件 modified=0、MATLAB backend、插件冒烟、工作区隔离、技能一致性 |
+| Bundle | remove + install | **1.8.0 已安装（link 到检出目录）**；restart-required，新会话生效 |
+| 版本 | VERSION/package/CHANGELOG/MANIFEST | **1.8.0 MINOR**；新协议 `rules_version=0.18.0`；旧 0.15–0.17 兼容 |
+
+### 7.31 1.9.0 BLIND-LIT 每个大自检内嵌多轮小自检（2026-12-15）
+
+| 验收项 | 方法 | 结果 |
+|---|---|---|
+| 每大自检 5 轮小自检 | `test_blind_protocol.m`：4 个大自检，每个大自检前有 5 轮新的干净小自检（共 20 轮） | **PASS**：stop 放行，`large_rounds_completed>=4`、每大自检 `nested_small_rounds>=5` |
+| 内嵌不足被拒 | `test_blind_nested_rounds.m`：当前组只有 1 轮小自检时提交大自检 | **PASS**：`bma:blind:large_unframed` |
+| 失败小自检不计数 | 失败/带 open error 的小自检提交 | **PASS**：`counted=false`，不增加小自检计数 |
+| 大自检计数 | 每个大自检补足 5 轮干净小自检后提交 | **PASS**：大自检计数，`nested_small_rounds=5` |
+| 插件冒烟 | `bridge/test/plugin-smoke.mjs`（4 个 large，每个前 5 个 small） | **PASS**：`SMOKE OK` |
+| 兼容性 | 0.18.0 协议仍按全局 5 小 + 大自检前至少 1 小 | **PASS**：`rules_version` 分支保留 |
+| 全量 MATLAB 套件 | `run_all_tests`（50 文件，`BMA_PYTHON` 指向含 PyMuPDF 的环境） | **50/50 PASS，805.6 s**（含 `test_blind_protocol` 10.7 s、`test_blind_nested_rounds` 2.4 s） |
+| 技能一致性 | `scripts/check_skills.ps1` | **PASS**：5 skills、26/26 工具、fail=0 warn=0 |
+| 安装自检 | `scripts/check_agent.ps1` | **8/8 PASS**：VERSION/package 1.9.0、manifest 428 文件 modified=0、MATLAB backend、插件冒烟、工作区隔离、技能一致性 |
+| Bundle | remove + install | **1.9.0 已安装（link 到检出目录）**；restart-required，新会话生效 |
+| 版本 | VERSION/package/CHANGELOG/MANIFEST | **1.9.0 MINOR**；新协议 `rules_version=0.19.0` |

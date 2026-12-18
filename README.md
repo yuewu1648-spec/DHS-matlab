@@ -146,11 +146,12 @@ python -m pybma run tasks.json --n 4 --work-root .pybma-run --dag --adaptive --r
 | 校验与结构分析 | 结构化错误码 + JSON 路径 + 修复提示；化学计量矩阵、守恒律、稳态、Jacobian 稳定性、量纲检查；高维 / 非线性模型自动数值降级（`symbolic_skipped/analysis_mode`） |
 | 仿真 | `ode15s` / `ode45`、时间窗 / 初值 / 参数覆盖、情景对比、时间序列 CSV 与 PNG；2 状态模型自动相图；剂量响应 / v-S / 时空场等经典形式图；原生 PDE probes 与 `field_stats` |
 | 批量仿真 | `bma_model_simulate_cases` 在**同一 MATLAB 进程**内 `parfor` 并行；`options.parallel = auto / off / N`；1.4.0 在 worker 内打包摘要回传（24×foxlu，8 worker：16.6 s → 7.1 s，2.34×） |
+| 委派与并行 | 1.5.0 起 preset 提供 `subagent` / `subagent_fork` / `list_agents` / `send_message` / `wait_agent`；适合一文献一 `work_dir` 并行复现。子代理继承 Bio-MATLAB preset，每个子代理会独立启动 MATLAB，需自行控制并行度 |
 | 参数估计 | 有界多起点 `lsqnonlin`（失败退 `fmincon`）、SE / 95% CI、R² / RMSE / NRMSE / AICc / BIC / loglik；`time_unit` 自动换算；多起点分批并行；wall-clock 超时转 fmincon |
 | 可辨识性与验证 | 灵敏度矩阵秩、Fisher 信息、参数相关 / 条件数、剖面似然、Sobol 全局敏感性；k-fold 交叉验证、残差诊断、AICc 模型选择；不可辨识参数不给虚假 CI |
 | 交付 | 自包含 HTML + Markdown 报告（方程、参数证据表、假设、拟合 / 可辨识性、验证、图、局限、复现命令、质量门豁免）、模型卡、独立 MATLAB 代码、可选 SimBiology 导出；`extra_sections` 内嵌图片；文献图复现矩阵 |
 | 文献与证据 | PDF/DOCX/TXT/MD/HTML → 章节 / 句子 / 数值事实（值 + 单位 + 上下文 + 偏移）/ 表格；PyMuPDF 位图 + 矢量图渲染与纯 MATLAB 回退；公式层不可信时自动把公式区域渲染成高 DPI 裁图（`equations.md` 转录桩，供 `read_image` 转 LaTeX）；`bma_evidence_check` 把每条 quote 回原文逐字核验；DOI 摘要与文本回退 |
-| BLIND-LIT | 只用主文献摘要 + 全部参考文献建模：两层封印（run + 工作区 SHA-256 登记）、逐篇 note + quote 硬核验、round/freeze/stop 台账、伪修复拒绝、可选解封与 8 维对照 |
+| BLIND-LIT | 只用主文献摘要 + 全部参考文献建模：两层封印（run + 工作区 SHA-256 登记）、逐篇 note + quote 硬核验、**每个大自检内嵌 ≥5 轮干净小自检（修 error），大自检 ≥4 轮（修 impossible，可推倒重建）**、freeze/stop 台账、伪修复拒绝、可选解封与 8 维对照 |
 | 知识库 | 13 个机制 archetype + 14 条第一性原理 + 单位表（84 单位 / 20 量纲）+ 本体，均可被 `bma_kb_*` 检索并作为 spec 起点 |
 | Python 编排 | `pybma`：并发池、DAG 依赖、内容寻址缓存、自适应派发、台账 / digest / SQLite 索引、残留服务器回收 |
 
@@ -192,7 +193,7 @@ python -m pybma run tasks.json --n 4 --work-root .pybma-run --dag --adaptive --r
 | 路径 | 内容 |
 |---|---|
 | `matlab/+bma/` | MATLAB 核心包：spec / model / fit / validate / plot / report / io / run / kb / server / pde / blind / evidence / advanced / codegen / simbiology / util |
-| `matlab/tests/` | 45 个单元 / 集成 / 契约测试，入口 `run_all_tests.m` |
+| `matlab/tests/` | 50 个单元 / 集成 / 契约测试，入口 `run_all_tests.m` |
 | `bridge/` | DSH bundle：26 个工具、文件式 RPC、preset、5 个 skills（workflow / blind / fit / report / troubleshooting） |
 | `pybma/` | Python 编排层：协议客户端、并发池、DAG、缓存、台账、索引、digest |
 | `kb/` | 知识库：13 archetype + 14 principles + `units.json` + `ontology.json` |
@@ -223,7 +224,7 @@ python -m pybma run tasks.json --n 4 --work-root .pybma-run --dag --adaptive --r
 - 每个工作区常驻 control + worker 两个 MATLAB 进程，首次启动约 20–120 s；空闲 300 s 自动回收（`BMA_IDLE_SHUTDOWN_SECONDS` 可调）。
 - worker 可能被不可中断 builtin 占住；`bma_cancel(hard=true)` 通过重启 worker 中止，会丢弃该次部分计算，control 不受影响。
 - 批量并行需要 Parallel Computing Toolbox；未授权或 `parfor` 序列化失败时自动回落串行并告警；冷池首次约多付 40 s。
-- 原生 2D/3D PDE 不支持对流 / 各向异性张量、移动边界、DAE+PDE，也不能直接做参数拟合 / 可辨识性；需要拟合时先用 1D MOL 代理，再做原生复核。
+- 原生 2D/3D PDE 不支持对流 / 各向异性张量、移动边界、DAE+PDE，也不能直接做参数拟合 / 可辨识性；需要参数估计时，必须先向用户说明并经用户明确同意后显式建立观测模型或降阶模型（**不得擅自转 1D**），否则在报告中明确“未做参数估计”。
 - 1D MOL PDE 只支持规则几何与 uniform 网格；非零 Neumann / Robin 仅原生 PDE 路径支持，MOL 仍只支持零通量。`kind:"matlab"` 自定义速率不进入 1D MOL。
 - SimBiology 为可选交付项；部分模型（enzyme / goodwin）数值等价性未达 1e-3，失败时回退 `.mat` + `export_simbio.m`。
 - 双栏 PDF 的栏内重排未实现（Text Analytics 不暴露 x 坐标），分节不可靠时返回 `section_confidence` 与警告；扫描件 / 无文本参考文献在 BLIND-LIT 中只能 `citation_only` + `limited`。

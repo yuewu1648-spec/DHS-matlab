@@ -136,8 +136,18 @@ lines{end + 1} = '';
 rounds = bma.blind.internal.asStructList(p.selfcheck.rounds);
 for k = 1:numel(rounds)
     r = rounds{k};
-    lines{end + 1} = sprintf('%d. 第 %d 轮（%s）：%s', k, ...
-        double(getNum(r, 'round', k)), char(getStr(r, 'at', '')), ...
+    scope = lower(strtrim(char(getStr(r, 'scope', 'small'))));
+    if strcmp(scope, 'large')
+        scopeText = '大自检';
+    else
+        scopeText = '小自检';
+    end
+    extra = '';
+    if strcmp(scope, 'large')
+        extra = sprintf('，内嵌小自检 %d 轮', double(getNum(r, 'nested_small_rounds', 0)));
+    end
+    lines{end + 1} = sprintf('%d. 第 %d 轮 [%s%s]（%s）：%s', k, ...
+        double(getNum(r, 'round', k)), scopeText, extra, char(getStr(r, 'at', '')), ...
         mdOneLine(char(getStr(r, 'summary', ''))));
     checks = bma.blind.internal.asStructList(getField(r, 'checks', {}));
     if ~isempty(checks)
@@ -159,8 +169,8 @@ lines{end + 1} = '';
 if isempty(issues)
     lines{end + 1} = '（自检未发现问题）';
 else
-    lines{end + 1} = '| id | 严重度 | 类别 | 状态 | 标题 | 关闭理由/修复 |';
-    lines{end + 1} = '|---|---|---|---|---|---|';
+    lines{end + 1} = '| id | 层级 | 严重度 | 类别 | 状态 | 标题 | 关闭理由/修复 |';
+    lines{end + 1} = '|---|---|---|---|---|---|---|';
     for k = 1:numel(issues)
         it = issues{k};
         status = char(getStr(it, 'status', 'open'));
@@ -176,8 +186,10 @@ else
         elseif strcmp(status, 'over_budget')
             why = ['超预算：' char(getStr(it, 'reason', ''))];
         end
-        lines{end + 1} = sprintf('| %s | %s | %s | %s | %s | %s |', ...
-            tableCell(getStr(it, 'id', '')), tableCell(getStr(it, 'severity', '')), ...
+        lines{end + 1} = sprintf('| %s | %s | %s | %s | %s | %s | %s |', ...
+            tableCell(getStr(it, 'id', '')), ...
+            tableCell(getStr(it, 'level', 'error')), ...
+            tableCell(getStr(it, 'severity', '')), ...
             tableCell(getStr(it, 'category', '')), tableCell(status), ...
             tableCell(getStr(it, 'title', '')), tableCell(why));
     end
@@ -188,7 +200,22 @@ lines{end + 1} = '';
 stop = p.selfcheck.stop;
 lines{end + 1} = sprintf('- 判定：%s（%s）', char(getStr(stop, 'verdict', '')), ...
     char(getStr(stop, 'evaluated_at', '')));
-lines{end + 1} = sprintf('- 自检轮次：%d（要求 ≥%d）', st.rounds, st.min_rounds);
+if isfield(st, 'min_large_rounds') && st.min_large_rounds > 0
+    if isfield(st, 'per_large_small') && st.per_large_small
+        lines{end + 1} = sprintf( ...
+            ['- 大自检：%d（要求 ≥%d），每个大自检内嵌 ≥%d 轮干净小自检；' ...
+             '总干净小自检：%d；提交尝试：%d；模型重建：%d'], ...
+            st.large_rounds, st.min_large_rounds, st.min_small_rounds, ...
+            st.small_rounds, st.attempts, st.model_rebuilds);
+    else
+        lines{end + 1} = sprintf( ...
+            '- 小自检：%d（要求 ≥%d）；大自检：%d（要求 ≥%d）；提交尝试：%d；模型重建：%d', ...
+            st.small_rounds, st.min_small_rounds, st.large_rounds, st.min_large_rounds, ...
+            st.attempts, st.model_rebuilds);
+    end
+else
+    lines{end + 1} = sprintf('- 自检轮次：%d（要求 ≥%d）', st.rounds, st.min_rounds);
+end
 lines{end + 1} = sprintf('- 模型冻结版本：v%d', st.model.current);
 lines{end + 1} = '';
 lines{end + 1} = '> 说明：盲建模期间主文献全文未参与建模；解封后的模型对照见 `blind/model_comparison.md`（若已生成）。';

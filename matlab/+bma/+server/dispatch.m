@@ -125,6 +125,7 @@ switch lower(char(method))
             docId = 'doc';
         end
         opts = struct();
+        opts.RunDir = ctx.runDirAbs;
         if isfield(params, 'pages') && ~isempty(params.pages)
             opts.Pages = char(params.pages);
         end
@@ -162,7 +163,8 @@ switch lower(char(method))
         end
         opts = struct();
         optNames = {'abstract_path', 'references_dir', 'title', ...
-            'min_rounds', 'budget_seconds', 'max_references', 'max_bytes', ...
+            'min_rounds', 'min_small_rounds', 'min_large_rounds', ...
+            'budget_seconds', 'max_references', 'max_bytes', ...
             'from_primary', 'force', 'doi', 'abstract_fallback', ...
             'network_timeout', 'min_equivalence_modules', 'vocabulary'};
         for k = 1:numel(optNames)

@@ -60,7 +60,7 @@ writeText(fullfile(refDir, 'ref2.txt'), [ ...
 % 1) start：只暴露摘要
 % =====================================================================
 r1 = bma.blind.start(work, runDir, primary, struct( ...
-    'references_dir', refDir, 'min_rounds', 2));
+    'references_dir', refDir, 'min_small_rounds', 5, 'min_large_rounds', 4));
 assert(r1.references.count == 2, '参考文献清单数量错误');
 assert(any(strcmp(r1.ambiguities.missing, 'function_of')) && ...
     any(strcmp(r1.ambiguities.missing, 'delay')), 'BL-1 未检测到摘要含糊表述');
@@ -217,6 +217,7 @@ r1st = bma.blind.check(work, runDir, struct('action', 'round', 'round', struct( 
     'model_specs', {{struct('name', 'm1', 'spec_path', specA, 'role', 'primary')}})));
 assert(numel(r1st.round.issues_added) == 1, '第一轮应新增 1 个问题');
 assert(~r1st.can_stop, '第一轮不应允许 stop');
+assert(~r1st.round.counted, '含 fail 检查的小自检尝试不应计入已完成轮次');
 
 % fix_kind=model 但 spec 未变化 -> 拒绝
 sameSpecRound = struct( ...
@@ -246,6 +247,7 @@ r2nd = bma.blind.check(work, runDir, struct('action', 'round', 'round', struct( 
         'evidence', 'validate valid=true；敏感性结果已更新；组合量已写入报告')}}, ...
     'model_specs', {{struct('name', 'm1', 'spec_path', specA, 'role', 'primary')}})));
 assert(r2nd.issues.open == 0, '第二轮后不应有 open 问题');
+assert(r2nd.round.counted, '修复后干净的小自检应计入轮次');
 
 % 未冻结时 stop 必须被拒绝
 expectError(@() bma.blind.check(work, runDir, struct('action', 'stop', 'verdict', 'passed')), ...
@@ -285,6 +287,24 @@ id2 = bma.blind.check(work, runDir, struct('action', 'identifiability', ...
     'actions', {{struct('id', 'IA1', 'status', 'reported_combination', ...
         'resolution', '报告 VmaxGly/KgADP 组合量，不再给个体参数 CI')}}));
 assert(id2.identifiability.open == 0, 'BL-4 动作未关闭');
+
+% 0.18.0 嵌套自检：小自检 >=5 干净轮次、大自检 >=4 干净轮次；
+% 每个大自检前必须有新的干净小自检。
+for k = 1:4
+    nestedCleanRound(work, runDir, 'small', sprintf('小自检补齐 %d', k));
+end
+for k = 1:4
+    if k > 1
+        for j = 1:5
+            nestedCleanRound(work, runDir, 'small', ...
+                sprintf('大自检 %d 内嵌小自检 %d', k, j));
+        end
+    end
+    nestedCleanRound(work, runDir, 'large', sprintf('大自检 %d', k));
+end
+stNested = bma.blind.check(work, runDir, struct('action', 'status'));
+assert(stNested.small_rounds_completed >= 20, '嵌套小自检干净轮次不足');
+assert(stNested.large_rounds_completed >= 4, '大自检干净轮次不足');
 
 % 5) freeze + stop
 % =====================================================================
@@ -359,7 +379,7 @@ assert(~contains(rAbs.primary.abstract_text, 'SECRET_BODY_2'), '外部摘要模�
 % =====================================================================
 runDir3 = fullfile(work, '.bma', 'runs', 'r-bib');
 bma.util.ensureDir(runDir3);
-rBib = bma.blind.start(work, runDir3, primary, struct('from_primary', true, 'min_rounds', 2));
+rBib = bma.blind.start(work, runDir3, primary, struct('from_primary', true, 'min_small_rounds', 5, 'min_large_rounds', 4));
 assert(rBib.references.count == 2, '题录条数错误');
 assert(rBib.references.coverage.pending == 2, '题录条目应为 pending');
 bibMd = fileread(fullfile(runDir3, 'blind', 'primary_abstract.md'));
@@ -427,4 +447,23 @@ catch err
         err.identifier, err.message);
 end
 assert(threw, '%s：没有抛出错误', msg);
+end
+
+function r = nestedCleanRound(work, runDir, scope, tag)
+if strcmp(scope, 'large')
+    names = {'error_audit', 'impossible_audit', 'model_recheck'};
+else
+    names = {'spec', 'numerics', 'evidence'};
+end
+checks = { ...
+    struct('name', names{1}, 'result', 'pass', 'evidence', '本轮检查通过'), ...
+    struct('name', names{2}, 'result', 'pass', 'evidence', '本轮检查通过'), ...
+    struct('name', names{3}, 'result', 'pass', 'evidence', '本轮检查通过')};
+rd = struct('scope', scope, ...
+    'summary', [tag '：对当前模型执行完整检查，检查项均通过，未发现新的 error 或 impossible 问题；' ...
+        '记录本轮用于嵌套自检台账并等待下一轮复核。本轮的检查证据、数值结果和模型快照均已核对，' ...
+        '确认没有遗漏的 P0/P1 问题，也没有需要重新建模的不可解问题。']);
+rd.checks = checks;
+r = bma.blind.check(work, runDir, struct('action', 'round', 'round', rd));
+assert(r.round.counted, '%s 应为干净自检轮次（scope=%s）', tag, scope);
 end

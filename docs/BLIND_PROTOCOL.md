@@ -162,6 +162,18 @@ PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或�
 - 通量型 algebraic（如 Jox/Jgly，单位 `mM/s`）不会被误判为池物种；`Pi` 作为普通 algebraic 变量在普通校验中只 warning。
 - 配置的池 id 即使没有同名变量（例如内联 AMP 公式），只要在 `coupled_pool_ids` 中且被使用/声明，也按 strict 规则要求登记。
 
+## 1.3 0.18.0/0.19.0：嵌套大/小自检（1.8.0 起，1.9.0 收紧为每个大自检内嵌）
+
+旧协议 0.15–0.17 的单一 round 语义仍可加载；新协议 `rules_version="0.18.0"` 把自检拆成两层：
+
+- **小自检 `scope:"small"` 修 error**：每个大自检内最低 **5 个干净轮次**。含 `fail` 检查或仍有 open error 的提交只是 `attempt`，不占轮次；修好 error 后重新提交干净轮次。错误修复本身不消耗轮次。
+- **大自检 `scope:"large"` 修 impossible/模型级问题**：最低 **4 个干净轮次**；每个大自检内部必须嵌套至少 **5 轮新的干净小自检**（0.19.0；因此合计至少 20 轮干净小自检）；可完全推倒重建模型（`fix_kind:"rebuild"` + 新 spec hash）。
+- **error/ impossible 分层**：issue 新增 `level:"error"|"impossible"`。小自检不能处理 `level:"impossible"` 或 `impossible/over_budget` 终态；这些只能在大自检处理。
+- **impossible 不能直接逃避**：关闭为 `impossible`/`over_budget` 必须发生在 large 轮次、`level:"impossible"`、`rebuild_attempts>=1`，并且 issue 发现后至少提交过一次 hash 变化的 `model_specs`（口头声明会被 `BMA_MODEL_UNCHANGED` 拒绝），同时保留 BL-6 的 reason/why_general/evidence/data_needed（或 over_budget 的预算证据）。工具要求先尝试改模型/换结构。
+- **预算**：`budget_seconds` 默认 0（无默认时间上限），`min_rounds` 只是小自检兼容别名；`over_budget` 只在确实极端超预算且已尝试模型重建时使用。不要因预算担心而放弃解决。
+- **计数**：只有干净提交才写入 `small_rounds`/`large_rounds` 并增加 `small_completed`/`large_completed`；所有提交（含失败）写入 `attempts` 供审计。`rounds` 仍保存已计数的合并列表（只增字段）。
+- **兼容**：0.18.0 旧协议沿用“全局 5 小 + 大自检前至少 1 小”的旧语义；0.19.0 新协议要求每个大自检各自内嵌 5 个小自检；更旧协议仍按单一 `rounds`/`min_rounds`。`bma_blind_start` 新协议默认 `min_small_rounds=5`（每个大自检内）、`min_large_rounds=4`。
+
 ## 2. 工具与 RPC
 
 | 工具 | MATLAB 方法 | Worker | 用途 |
@@ -171,7 +183,7 @@ PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或�
 | `bma_blind_check` | `blind.check` | control | goal（含 BL-1 ambiguities）/ coupled_species / equivalence / identifiability / references / round / freeze / stop 台账 |
 | `bma_blind_reveal` | `blind.reveal` | heavy | 解封（stop 后）+ 8 维模型对照 |
 
-`bma.io.ingest` 在读取前调用 `bma.blind.enforceSeal`，因此任何调用路径（包括 `bma_literature_ingest` 以及 MATLAB 内部直接调用）都会命中封印。
+`bma.io.ingest` 在读取前调用 `bma.blind.enforceSeal`，因此任何调用路径（包括 `bma_literature_ingest` 以及 MATLAB 内部直接调用）都会命中封印。1.7.2 起 `bma.io.extractPdfMath` / `bma_literature_equations` 也在渲染前调用同一封印检查，主文献 PDF 的公式裁图同样被拒绝（`BMA_SEALED`）。
 
 ## 3. 封印模型（两层）
 
@@ -211,7 +223,8 @@ PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或�
     "sealed_at": "..."
   },
   "guard": {"sealed": true, "ingest_blocked": true, "full_text_exposed": false, "note": "..."},
-  "options": {"min_rounds": 3, "budget_seconds": 0, "max_references": 300, "allow_citation_only": true},
+  "options": {"min_rounds": 5, "min_small_rounds": 5, "min_large_rounds": 4,
+              "budget_seconds": 0, "max_references": 300, "allow_citation_only": true},
   "question": {
     "question": "≥40 字，来自摘要",
     "objective": "≥20 字",
@@ -243,7 +256,9 @@ PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或�
     "primary_spec": "", "primary_sha256": "", "latest": {"round": 1, "models": []}
   },
   "selfcheck": {
-    "rounds": [], "issues": [], "rounds_completed": 0,
+    "rounds": [], "small_rounds": [], "large_rounds": [], "attempts": [],
+    "issues": [], "rounds_completed": 0, "small_completed": 0, "large_completed": 0,
+    "model_rebuilds": 0,
     "started_at": "...", "elapsed_seconds": 0,
     "stop": {"met": false, "verdict": "", "note": "", "evaluated_at": "", "reasons": []},
     "summary_path": "blind/blind_summary.md"
@@ -286,13 +301,15 @@ PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或�
 
 ```json
 {
+  "scope": "small|large",
   "summary": "≥80 字",
   "checks": [{"name": "...", "result": "pass|fail|skipped", "evidence": "..."}],
   "issues": [
     {"category": "evidence|coverage|units|structure|parameters|identifiability|numerics|reproduction|reporting|other",
      "severity": "P0|P1|P2|P3", "title": "≥10", "detail": "≥20",
      "status": "open|fixed|impossible|over_budget",
-     "fix": "≥20", "fix_kind": "model|parameter|evidence|report|method", "evidence": "≥10",
+     "level": "error|impossible", "rebuild_attempts": 0,
+     "fix": "≥20", "fix_kind": "model|rebuild|parameter|evidence|report|method", "evidence": "≥10",
      "reason": "≥80", "why_general": "≥60", "data_needed": "≥20", "evidence": "≥20",
      "budget": {"spent_s": 0, "limit_s": 0}, "covers_references": ["R3"]}
   ],
@@ -304,14 +321,16 @@ PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或�
 校验规则：
 
 - ≥3 个 checks；每个必须有 name/result/evidence；有 `fail` 必须至少一条 issue。
+- `scope` 默认 small；small 只处理 error，large 处理 impossible/模型级问题。0.19.0 起每个 large 必须内嵌至少 `min_small_rounds`（5）轮新的干净 small（否则 `BMA_LARGE_UNFRAMED`）；0.18.0 旧协议要求至少 1 轮。
+- 只有无 fail 检查且无对应 open issue 的提交才计入 completed；否则只记为 attempt。小自检的 open error 不阻塞大自检，但会阻止小自检计数；大自检要求 error/impossible 均无 open。
 - 新 issue 必须有 category/severity/title/detail；id 由工具分配（`I1…`），更新已有 issue 必须带 id。
-- `fixed`：fix ≥20、fix_kind ∈ {model,parameter,evidence,report,method}、evidence ≥10。
-- `impossible`：reason ≥80、why_general ≥60、evidence ≥20、data_needed ≥20（rules_version ≥0.16.0；旧协议不追溯）。
-- `over_budget`：reason ≥80、evidence ≥20、budget.spent_s ≥ 2×limit_s（limit_s>0）。
-- `fix_kind="model"`：必须提交 `model_specs`，且至少一个 spec 的 SHA-256 与上一轮不同；否则 `BMA_MODEL_UNCHANGED`。
+- `fixed`：fix ≥20、fix_kind ∈ {model,rebuild,parameter,evidence,report,method}、evidence ≥10。
+- `impossible`：只能在 large 轮次关闭，level="impossible"、rebuild_attempts≥1、issue 发现后实际有 hash 变化的 model_specs、reason ≥80、why_general ≥60、evidence ≥20、data_needed ≥20（rules_version ≥0.16.0；旧协议不追溯）；否则 `BMA_ISSUE_INVALID`、`BMA_SCOPE_INVALID` 或 `BMA_MODEL_UNCHANGED`。
+- `over_budget`：只能在 large 轮次关闭，level="impossible"、rebuild_attempts≥1、issue 发现后实际有 hash 变化的 model_specs、reason ≥80、evidence ≥20、budget.spent_s ≥ 2×limit_s（limit_s>0）。
+- `fix_kind="model"` 或 `"rebuild"`：必须提交 `model_specs`，且至少一个 spec 的 SHA-256 与上一轮不同；否则 `BMA_MODEL_UNCHANGED`。`rebuild` 允许更换整个模型结构。
 - 每个 spec 必须是可通过 `bma.spec.validate` 的 `bma.modelSpec.v1`；否则 `BMA_MODEL_INVALID`。
 
-每个 round 保存 checks/issues/新增与关闭项/model 快照；round 会重置 stop（需要重新判定）。
+每个提交保存 checks/issues/新增与关闭项/model 快照到 `attempts`；只有计数的提交写入 `small_rounds`/`large_rounds`/`rounds`。任何提交都会重置 stop（需要重新判定）。
 
 ## 8. 停止判据（`stop`）
 
@@ -322,9 +341,9 @@ PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或�
 3. BL-2 无 `missing_strict`（所有 strict 池物种已登记定义/单位/combination_only；advisory 只显示）；
 4. BL-3 等价类 ≥ `min_equivalence_modules` 且全部合法；
 5. BL-4 `artifacts/identifiability_actions.json` 存在且 `open=0`；
-6. `rounds >= min_rounds`（默认 3，最小 2）；
+6. 0.19.0 新协议：`large_rounds >= min_large_rounds`（默认 4），且每个 large 的 `nested_small_rounds >= min_small_rounds`（默认 5；每大自检内嵌 5 轮干净小自检）；0.18.0 旧协议按全局 `small_rounds >= 5` 与每个大自检至少 1 小；更旧协议仍为 `rounds >= min_rounds`；
 7. 没有 `open` 问题；
-8. 每个 `impossible`/`over_budget` 重新校验论证字段、`data_needed` 与预算比例；
+8. 每个 `impossible`/`over_budget` 重新校验论证字段、`data_needed`、`rebuild_attempts>=1` 与预算比例（新协议）；
 9. `model.frozen == true` 且至少有一次冻结版本。
 
 不满足时 `bma:blind:stop_blocked` 返回全部原因。`stop` 写 `blind/blind_summary.md`；`verdict=passed|stopped_with_limits`，后者需要 `note ≥60` 字。
@@ -362,5 +381,8 @@ PDF 回退（`bma.io.internal.readSourceText`）：`extractFileText` 抛错或�
 - 0.15.0 新增，MINOR：4 个 `bma_blind_*` 工具、`blind.*` RPC 方法、`blind/` 产物；旧工具名/参数/返回不变。
 - 0.16.0，MINOR：`blind/protocol.json` 增加 `rules_version`（新协议 `0.16.0`；旧协议缺省按 `0.15.0` 加载，不追溯 BL-1…BL-4/BL-6 门）；新增 `question.ambiguities`、`coupled_species`、`equivalence`、`identifiability` 字段与 `action:"coupled_species"|"equivalence"|"identifiability"`；`bma_model_identifiability` 增写 `artifacts/identifiability_actions.json`；`bma.spec.validate` 新增可选第三参数与 `metadata.coupled_species` 校验（algebraic 池物种未登记为 error，普通 ODE 规格不受影响）；`bma_blind_start` 增可选 `doi`/`abstract_fallback`/`network_timeout`/`min_equivalence_modules`；损坏/无文本 PDF 自动 PyMuPDF 回退；impossible 新协议要求 `data_needed`。旧工具名/必填参数不变。
 - 0.17.0，MINOR：新增 `blindVocabulary` 与 `bma_blind_start` 的 `vocabulary_json`；`blind/protocol.json` 只增 `vocabulary`、`question.ambiguity_scan.missing_strict`、`coupled_species.missing_strict`；检测项增加 `strict`，非 strict 进入 `missing_advisory` 不阻塞；`bma.spec.validate` 去掉固定池名单，普通校验只 warning、blind strict 模式才 error（`coupled_pool_ids` 由协议传入）。旧 0.16 协议无 `missing_strict` 时按 `missing` 兼容。
+- 1.7.2，PATCH：`bma.io.extractPdfMath` 新增可选 `RunDir`，渲染前调用 `bma.blind.enforceSeal`；`bma_literature_equations` 自动传入当前 run_dir，主文献 PDF 的公式裁图也被 `BMA_SEALED` 拒绝；非盲建调用不传 `RunDir` 时行为不变。
+- 1.8.0，MINOR：盲建协议 `rules_version=0.18.0` 新增嵌套 `small`/`large` 自检、`small_rounds`/`large_rounds`/`attempts`、`min_small_rounds`(5)/`min_large_rounds`(4)、issue `level`/`rebuild_attempts`/`found_scope`/`closed_scope` 与 `fix_kind:"rebuild"`；旧协议按原 `rounds`/`min_rounds` 兼容。`bma_blind_start` 新增可选 `min_small_rounds`/`min_large_rounds`；`bma_blind_check action:"round"` 的 `round.scope` 控制大小自检。
+- 1.9.0，MINOR：盲建协议 `rules_version="0.19.0"` 把“全局 5 小 + 大自检”收紧为**每个大自检内嵌至少 5 轮干净小自检**（大自检仍至少 4 轮）；新增 `large_rounds[].nested_small_rounds`，每个大自检提交时校验当前组内干净小自检数；0.18.0 旧协议保持旧语义，工具名/必填参数/`bma.modelSpec.v1` 不变。
 - `bma.io.ingest` 新增封印检查；没有 blind 协议的 run 行为完全不变。
 - `bma.util.sha256File` 为复用工具（artifact import 改为调用它，行为不变）。

@@ -8,7 +8,7 @@ DSH agent 通过 26 个工具调用 MATLAB（25 个 `bma_*` + `matlab_status`）
 - 请求：`{schema:"bma.rpc.v1", id, token, method, params, work_dir, run_dir?, timeout_s}`
 - 响应：`{schema,id,ok:true,elapsed_ms,result}` 或 `{ok:false,error:{code,message,details,stack}}`
 - 无网络端口；MATLAB 服务由 bridge 自动启动（`matlab -batch "…bma.server.start(...)"`），单线程串行处理。
-- 错误码：`BMA_SPEC_INVALID`、`BMA_UNIT_UNKNOWN`、`BMA_RATE_INVALID`、`BMA_UNKNOWN_ID`、`BMA_NOT_IMPLEMENTED`、`BMA_TIMEOUT`、`BMA_SERVER_ABSENT`、`BMA_SERVER_EXITED`、`BMA_AUTH`、`BMA_INTERNAL`、`BMA_WORKSPACE_ESCAPE`；盲建模另加 `BMA_SEALED`、`BMA_NOT_STARTED`、`BMA_ALREADY_STARTED`、`BMA_ABSTRACT_NOT_FOUND`、`BMA_REFERENCE_UNKNOWN`、`BMA_NOTE_INVALID`、`BMA_QUOTE_NOT_FOUND`、`BMA_STOP_BLOCKED`、`BMA_MODEL_UNCHANGED`、`BMA_MODEL_INVALID`、`BMA_NOT_FROZEN`、`BMA_NOT_REVEALED`、`BMA_COMPARE_INVALID`；BL-1..BL-4 门另加 `BMA_AMBIGUITY_MISSING/OPEN`、`BMA_COUPLED_MISSING`、`BMA_EQUIVALENCE_MISSING`、`BMA_IDENTIFIABILITY_MISSING/OPEN`、`BMA_ISSUE_INVALID`。
+- 错误码：`BMA_SPEC_INVALID`、`BMA_UNIT_UNKNOWN`、`BMA_RATE_INVALID`、`BMA_UNKNOWN_ID`、`BMA_NOT_IMPLEMENTED`、`BMA_TIMEOUT`、`BMA_SERVER_ABSENT`、`BMA_SERVER_EXITED`、`BMA_AUTH`、`BMA_INTERNAL`、`BMA_WORKSPACE_ESCAPE`；盲建模另加 `BMA_SEALED`、`BMA_NOT_STARTED`、`BMA_ALREADY_STARTED`、`BMA_ABSTRACT_NOT_FOUND`、`BMA_REFERENCE_UNKNOWN`、`BMA_NOTE_INVALID`、`BMA_QUOTE_NOT_FOUND`、`BMA_STOP_BLOCKED`、`BMA_MODEL_UNCHANGED`、`BMA_MODEL_INVALID`、`BMA_NOT_FROZEN`、`BMA_NOT_REVEALED`、`BMA_COMPARE_INVALID`；BL-1..BL-4 门另加 `BMA_AMBIGUITY_MISSING/OPEN`、`BMA_COUPLED_MISSING`、`BMA_EQUIVALENCE_MISSING`、`BMA_IDENTIFIABILITY_MISSING/OPEN`、`BMA_ISSUE_INVALID`、`BMA_LARGE_UNFRAMED`、`BMA_SCOPE_INVALID`。
 
 ## 工具一览
 
@@ -20,10 +20,10 @@ DSH agent 通过 26 个工具调用 MATLAB（25 个 `bma_*` + `matlab_status`）
 | 4 | `bma_literature_ingest` | `literature.ingest` | 解析 PDF/DOCX/TXT/MD/HTML → 章节/数值事实/表格 | `path, run_dir?` | 章节目录、数值候选（值+单位+quote）、产物路径 |
 | 5 | `bma_model_validate` | `spec.validate` | 模型规格质量门 | `spec_path` 或 `spec_json`, `run_dir?` | valid、errors(code/path/message/hint)、normalized spec 路径 |
 | 6 | `bma_model_analyze` | `model.analyze` | 守恒律/稳态/稳定性/量纲 | `spec_path, options_json?, run_dir?`（options: substitute_guards/symbolic=auto\|on\|off/symbolic_max_states/symbolic_max_score/numeric_budget_seconds/multistart） | conservation_laws、steady_states（稳定性/特征值）、symbolic_skipped/reason、analysis_mode、guard_substitution、analysis_path |
-| 7 | `bma_model_simulate` | `model.simulate` | ODE/MOL 仿真；2D 原生 spec 自动路由 PDE Toolbox | `spec_path, options_json?, run_dir?`（options: time_end/n/solver/mass_matrix/plots/phase_x,y,z/initial_overrides/param_overrides/rtol/atol） | states+outputs 时间序列 CSV、outputs_final、图 `timeseries_<sim_id>.png`、warnings |
-| 8 | `bma_pde_simulate` | `pde.simulate` | 原生 2D/3D PDE Toolbox（不转 ODE） | `spec_path, options_json?, run_dir?`（options: steady/n/time_end/max_dof/max_seconds/mesh/probes；硬预算用 scripts/pde_watchdog.ps1） | mesh nodes/elements、probes、field_stats、PDE CSV/PNG、`budget`/`diagnostics`、预算/警告 |
+| 7 | `bma_model_simulate` | `model.simulate` | ODE/MOL 仿真；2D 原生 spec 自动路由 PDE Toolbox | `spec_path, options_json?, run_dir?`（options: time_end/n/solver/mass_matrix/plots/phase_x,y,z/initial_overrides/param_overrides/rtol/atol/oscillation） | states+outputs 时间序列 CSV、outputs_final、图 `timeseries_<sim_id>.png`、`figure_layouts`/`figure_layout_warnings`、warnings |
+| 8 | `bma_pde_simulate` | `pde.simulate` | 原生 2D/3D PDE（PDE Toolbox 或显式 stencil；不转 ODE） | `spec_path, options_json?, run_dir?`（options: steady/n/time_end/max_dof/max_seconds/mesh/probes/solver/grid；硬预算用 scripts/pde_watchdog.ps1） | mesh nodes/elements、probes、field_stats、PDE CSV/PNG、`budget`/`diagnostics`/`plan`、预算/警告 |
 | 9 | `bma_model_simulate_cases` | `model.simulate_cases` | 情景/参数扫描对比 | `spec_path, cases_json, run_dir?` | 每 case 摘要 + `comparison_figure`（cases_<id>.png）|
-| 10 | `bma_model_fit` | `fit.estimate` | 参数估计（多起点有界最小二乘） | `spec_path, data_csv, output_map_json, options_json?, run_dir?`（options: params_to_fit/multistart/max_iter/weights/param_bounds/time_unit） | 参数值±CI、R²/RMSE/AICc/BIC、预测/残差 CSV、fit 路径、`data`（时间单位换算 provenance） |
+| 10 | `bma_model_fit` | `fit.estimate` | 参数估计（多起点有界最小二乘） | `spec_path, data_csv, output_map_json, options_json?, run_dir?`（options: params_to_fit/multistart/max_iter/weights/param_bounds/time_unit/parallel） | 参数值±CI、R²/RMSE/AICc/BIC、预测/残差 CSV、fit 路径、`data`（时间单位换算 provenance） |
 | 11 | `bma_model_identifiability` | `fit.identifiability` | 结构/实用可辨识性、相关矩阵、剖面似然 | `spec_path, data_csv?, output_map_json?, options_json?` | 秩/相关/条件数/不可辨识组合 |
 | 12 | `bma_model_sensitivity` | `fit.sensitivity` | 局部弹性 + Sobol 一阶/总效应 | `spec_path, params_json?, outputs_json?, method?, options_json?`（method 默认 local；options: sobol_n/force/budget_seconds/max_seconds/seed） | 排序表、图、budget/skipped/partial/cancelled |
 | 13 | `bma_model_selection` | `validate.model_selection` | 竞争模型 AICc 比较 | `candidates_json, data_csv, output_map_json` | 比较表、AICc 权重、最佳模型 |
@@ -34,12 +34,12 @@ DSH agent 通过 26 个工具调用 MATLAB（25 个 `bma_*` + `matlab_status`）
 | 18 | `bma_artifact_import` | `run.import_artifact` | 把 run_dir 外产物导入 `artifacts/` 并登记 SHA-256 | `source_path, run_dir?, name?, kind?, recursive?` | imported、artifacts、artifacts.json、warnings |
 | 19 | `bma_gate_waive` | `run.waive_gate` | 显式记录质量门豁免 | `gate, reason, substitute?, evidence?, run_dir?` | gates.json、count、duplicate |
 | 20 | `bma_advanced_solve` | `advanced.solve` | 系统辨识/符号解/SDE/SSA | `method, problem_json/equations...` | 方法结果、路径、warnings |
-| 21 | `bma_blind_start` | `blind.start` | 封印主文献：只抽摘要 + 建全部参考文献清单；BL-5 摘要/PDF 回退 | `primary_path, abstract_path?, references_dir?, references_json?, from_primary?, min_rounds?, budget_seconds?, max_references?, min_equivalence_modules?, doi?, abstract_fallback?, network_timeout?, force?, run_dir?` | 摘要全文+source/DOI、BL-1/2 扫描预览、清单/coverage、协议/摘要路径；正文不落盘 |
+| 21 | `bma_blind_start` | `blind.start` | 封印主文献：只抽摘要 + 建全部参考文献清单；BL-5 摘要/PDF 回退 | `primary_path, abstract_path?, references_dir?, references_json?, from_primary?, min_rounds?, min_small_rounds?, min_large_rounds?, budget_seconds?, max_references?, min_equivalence_modules?, doi?, abstract_fallback?, network_timeout?, vocabulary_json?, force?, run_dir?` | 摘要全文+source/DOI、BL-1/2 扫描预览、清单/coverage、协议/摘要路径；正文不落盘 |
 | 22 | `bma_blind_note` | `blind.note` | 逐篇参考文献笔记 + 逐字 quote 核验 | `run_dir, reference_id, note_json` | verification（quotes found/checked、text path）、coverage、remaining_ids |
-| 23 | `bma_blind_check` | `blind.check` | 盲建模台账：goal（含 ambiguities）/ coupled_species / equivalence / identifiability / references / round / freeze / stop | `run_dir, action, goal_json?/coupled_species_json?/equivalence_json?/actions_json?/round_json?/models_json?/references_dir?/references_json?/from_primary?/verdict?/note?` | BL-1..BL-4 门状态、coverage、rounds、issues、can_stop+reasons、freeze/stop 结果、summary_path |
+| 23 | `bma_blind_check` | `blind.check` | 盲建模台账：goal（含 ambiguities）/ coupled_species / equivalence / identifiability / references / nested round / freeze / stop | `run_dir, action, goal_json?/coupled_species_json?/equivalence_json?/actions_json?/round_json?/models_json?/references_dir?/references_json?/from_primary?/verdict?/note?`（round_json.scope=small\|large） | BL-1..BL-4 门状态、coverage、small/large/attempts 计数、issues、can_stop+reasons、freeze/stop 结果、summary_path |
 | 24 | `bma_blind_reveal` | `blind.reveal` | stop 后解封主文献 + 8 维模型对照 | `run_dir, action`（reveal / compare）, `comparison_json?, reason?` | 全文 doc/路径（reveal）；model_comparison.md/json（compare） |
 | 25 | `bma_evidence_check` | `evidence.check` | 核验 evidence quote 是否在 run 的 `text.txt` 中逐字出现 | `spec_path, run_dir` | checked/verified/missing/skipped/invalid、逐条 status/doc_id/text_path/suggestion |
-| 26 | `bma_literature_equations` | `literature.equations` | 公式层不可信时按页分类并把公式区域渲染成高 DPI 裁图（供 `read_image` 转录） | `path, doc_id?, run_dir?, pages?, dpi?, max_crops?, max_pages?, scan_crops?` | verdicts（clean/mojibake/structure_loss/two_column/scanned）、broken、裁图清单（id/page/bbox/pixels/text_guess）、`math_report.json`/`math_manifest.json`/`equations.md` 路径 |
+| 26 | `bma_literature_equations` | `literature.equations` | 公式层不可信时按页分类并把公式区域渲染成高 DPI 裁图（供 `read_image` 转录）；盲建中拒绝受封印主文献 PDF | `path, doc_id?, run_dir?, pages?, dpi?, max_crops?, max_pages?, scan_crops?` | verdicts（clean/mojibake/structure_loss/two_column/scanned）、broken、裁图清单（id/page/bbox/pixels/text_guess）、`math_report.json`/`math_manifest.json`/`equations.md` 路径；被封时 `BMA_SEALED` |
 
 ## 其他 RPC 方法（内部/开发）
 
@@ -255,6 +255,39 @@ DSH agent 通过 26 个工具调用 MATLAB（25 个 `bma_*` + `matlab_status`）
 - G7/G9：自写图在 exportgraphics 前调用 `bma.plot.checkFigure(fig)`；内置图检查 `figure_layout_warnings` 为空后才进入报告。
 - 回归：`matlab/tests/test_plot_layout.m`（越界 axes、裁剪数据、6 子图长中文标签 sidecar、phase bbox）。
 
+## 1.5.0 子代理委派
+
+- preset 新增 `delegation` 组：`subagent`（spawn 后端）、`subagent_fork`（fork 后端）、`subagent-control`（`list_agents` / `send_message` / `wait_agent`）。
+- 子代理默认继承父会话的 preset revision 与 `bma_*` 工具，可在独立 `work_dir` 中各自建模；适合“一篇文献一个工作区”的并行复现。
+- 每个子代理会独立启动 MATLAB control/worker，进程数和内存随并行度线性增长，需要控制并行度。子代理默认 `maxDepth=1`（不能继续派子代理）。
+- 只影响新会话：已有会话保持启动时的 preset revision。
+
+## 1.6.0 场计算后端策略（compute.plan + stencil）
+
+- `bma_pde_simulate` 的 `pde.solver` 增加可选值 `stencil`；`auto` 按规模、CFL、显存选择 `pde_toolbox` / `stencil_gpu` / `stencil_cpu`，结果新增 `res.plan`（backend/dt/est_steps/est_seconds/est_mem_gb/gpu_used/warnings）。
+- 新增 `pde.grid.n` 显式指定 stencil 网格；stencil 只支持规则 box 网格、Dirichlet/零通量边界，不依赖 PDE Toolbox。`toolbox` 仍走原有原生 PDE 路径。
+- 内部新增 `bma.compute.gpuProbe`/`cfl`/`plan` 与 `bma.pde.stencil`/`stencilRun`（CPU/GPU 双精度结果一致）。
+- `bma_model_simulate` 的默认 `rtol` 在 1.6.0 曾收紧到 1e-7，已在 1.6.3 撤销回 1e-6；原生 PDE 默认输出时间点 51→201、`bma_model_fit` 多起点并行每 worker 限 1 个 BLAS 线程，均保留。
+- 工具名/必填参数/`bma.modelSpec.v1` 不变。
+
+## 1.6.1 PDE 时间预算
+
+- `bma_pde_simulate` 的 `max_seconds` 默认 300→1800 s，RPC `timeoutMs` 30→90 分钟。
+- `res.budget` 新增 `enforced`：`solver="toolbox"` 恒为 `false`（solvepde 无回调，`max_seconds` 是事后告警）；stencil 后端为 `true`（到预算真停）。
+- 超时告警明确“结果可能是未收敛的中间态”；需要硬停用 `scripts/pde_watchdog.ps1`。
+
+## 1.6.2 禁止擅自降维（硬规则）
+
+- `bma.compute.plan` 的 `need_fit` 分支不再返回 `mol`；`dim>=2` 且需要拟合时保持 `pde_toolbox` 并给出 warning。
+- 需要参数估计时，应显式建立观测模型/降阶模型，或向用户说明并取得同意；**禁止擅自把多维场转成 1D MOL/节点 ODE 后再交付**。
+- `docs/MODELING_METHODOLOGY.md` 有同名硬规则；工具名/必填参数/spec 不变。
+
+## 1.6.3 撤销 dt 收紧
+
+- `bma_model_simulate` 默认 `rtol` 恢复 1e-6（`atol` 仍 1e-9）。
+- 原生 PDE 不再默认覆盖 `SolverOptions`，仅在显式传 `options.rtol`/`options.atol` 时设置。
+- `bma.compute.cfl` 默认 safety 0.45→0.9；PDE 输出点数 51→201 保持不变。
+
 ## 1.7.0 公式层恢复（PDF 公式裁图 + 多模态转录）
 
 - 新增第 26 个工具 `bma_literature_equations`（RPC `literature.equations`，heavy worker）：`path` 必填；可选 `doc_id`、`run_dir`、`pages`（1 基，如 `4-9`/`2,5,7`）、`dpi`（默认 400）、`max_crops`（默认 24）、`max_pages`、`scan_crops`。产物写到 `<run_dir>/literature/<doc_id>/equations/`：`crops/*.png`、`math_report.json`、`math_manifest.json`、`equations.md`。
@@ -262,3 +295,19 @@ DSH agent 通过 26 个工具调用 MATLAB（25 个 `bma_*` + `matlab_status`）
 - 页级 verdict：`clean_text` / `math_text_layer` / `two_column_math` / `formula_structure_loss`（LaTeX \overbrace 碎片 `}\|`、或被拆成 ≥5 行的碎片块）/ `text_layer_mojibake`（Latin-1 乱码 ≥8 或控制码 ≥6）/ `scanned_no_text`（每页 <80 字符）；`math_report.json.broken` 为前三类任一命中。
 - 裁图：先按 gutter 切栏（有文本层用块几何，扫描件用 72 dpi 像素投影 + 上中下三段投票），公式块按 400 dpi 渲染；高度 > `max_band_points`（420 pt）的 ODE 方程组自动分段并带重叠；无文本层页面可用 `scan_crops` 按栏切块。
 - 兼容：MINOR；新增工具 + ingest 新增可选参数与返回字段，旧工具名/必填参数/返回结构不变，`bma.modelSpec.v1` 不变。
+
+## 1.8.0 嵌套小/大自检（BLIND-LIT 0.18.0）
+
+- `bma_blind_start` 新增 `min_small_rounds`（默认 5，最小 5）与 `min_large_rounds`（默认 4，最小 4）；`min_rounds` 保留为小自检的旧别名（新协议至少夹到 5）。旧协议仍按原 `min_rounds` 判定。
+- `bma_blind_check action:"round"` 的 `round_json.scope` 取值 `small`（默认；修 error）或 `large`（修 impossible/模型级问题，可推倒重建）。
+- 小自检含 `fail` 或仍有 open error 时只记作 `attempts`，不计入 `small_completed`；修完 error 再交干净轮次，错误修复不消耗轮次。
+- 大自检必须跟在至少 1 轮新的干净小自检之后；大自检最低 4 个干净轮次。`impossible/over_budget` 只能在大自检关闭，且 issue 需 `level:"impossible"`、`rebuild_attempts>=1`、且 issue 发现后实际提交过 hash 变化的 `model_specs`（否则 `BMA_MODEL_UNCHANGED`）；`fix_kind` 新增 `rebuild`（必须提交 hash 变化的新 spec）。
+- 返回/状态新增 `small_rounds_completed`、`large_rounds_completed`、`min_small_rounds`、`min_large_rounds`、`attempts`、`model_rebuilds`；`round` 结果新增 `scope`、`counted`、`attempt`、`number`。
+- 兼容：MINOR，旧协议按 `rules_version` 保持原行为；`bma.modelSpec.v1` 不变。
+
+## 1.9.0 每个大自检内嵌多轮小自检（BLIND-LIT 0.19.0）
+
+- 盲建协议 `rules_version="0.19.0"`：每个 `scope:"large"` 自检内部必须嵌套至少 `min_small_rounds`（默认 5）轮**干净**小自检；大自检总数仍至少 `min_large_rounds`（默认 4）。因此完整盲建至少需要 4 个大自检 × 每个 5 轮小自检。
+- 当前组内小自检数量不足时，大自检提交会被 `BMA_LARGE_UNFRAMED` 拒绝；失败/带 open error 的 small 提交仍只是 attempt，不计入内嵌小自检。
+- 大自检记录新增 `nested_small_rounds`；状态新增 `small_since_large`/`per_large_small`，便于 agent 判断当前大自检内还差几轮小自检。
+- 0.18.0 旧协议保持“全局 5 小 + 大自检前至少 1 小”的兼容语义；工具名/必填参数/`bma.modelSpec.v1` 不变。

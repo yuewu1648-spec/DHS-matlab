@@ -8,9 +8,9 @@ whenToUse: 用户给出一篇主要原文献和全部参考文献，要求建模
 
 ## 0. 三个不可协商的约束
 
-1. **主文献只许看摘要。** 建模期间不得用 `read`/`pwsh`/`grep`/`bma_literature_ingest` 打开主文献文件；图、表、正文、参考文献表以外的内容都不行。唯一可读的是 `bma_blind_start` 写出的 `blind/primary_abstract.md`。`bma_literature_ingest` 会按路径和 SHA-256 拒绝主文献（同一工作区新建 run 也会被拒）；绕过封印的工具行为属于违反协议，不是“聪明”。
+1. **主文献只许看摘要。** 建模期间不得用 `read`/`pwsh`/`grep`/`bma_literature_ingest`/`bma_literature_equations` 打开主文献文件；图、表、正文、参考文献表以外的内容都不行。唯一可读的是 `bma_blind_start` 写出的 `blind/primary_abstract.md`。`bma_literature_ingest` 与 1.7.2 起的公式裁图工具会按路径和 SHA-256 拒绝主文献（同一工作区新建 run 也会被拒）；绕过封印的工具行为属于违反协议，不是“聪明”。
 2. **每一篇参考文献都要看。** 不得抽样、不得只看标题、不得把主文献的参考文献表当作“读过全文”。每篇都要用 `bma_blind_note` 留下可核验笔记：至少一条逐字 `quote`（工具会到原文中比对，转述/编造会被拒绝），并说明它与主问题的关系。只有题录、扫描件无文本时，只能记 `citation_only` + `limited`，并在自检中作为证据缺口登记。
-3. **停止必须满足判据，不能“感觉差不多了”。** 自检至少 `min_rounds`（默认 3）轮；所有问题只能是 `fixed` / `impossible` / `over_budget`；`impossible` 要说明为什么在一般情况下不可能解决（不是预算不够），`over_budget` 要满足已花费 ≥ 2× 申报预算。最后模型必须冻结（且每个 spec 通过 `bma_model_validate`）。
+3. **停止必须满足判据，不能“感觉差不多了”。** 0.18 嵌套自检至少 **5 轮干净小自检**（修 error）和 **4 轮干净大自检**（修 impossible，可推倒重建）；失败的提交不算轮次。所有问题只能是 `fixed` / `impossible` / `over_budget`；`impossible` 必须先尝试模型修改（`rebuild_attempts≥1`）并说明为什么在一般情况下不可能解决，`over_budget` 要满足已花费 ≥ 2× 申报预算。最后模型必须冻结（且每个 spec 通过 `bma_model_validate`）。
 
 ## 1. 与普通工作流的区别
 
@@ -63,7 +63,8 @@ whenToUse: 用户给出一篇主要原文献和全部参考文献，要求建模
 bma_blind_start({
   "primary_path": "<主文献绝对路径或相对 work_dir>",
   "references_dir": "<参考文献目录，递归扫描 PDF/DOCX/TXT/MD/HTML>",
-  "min_rounds": 3,
+  "min_small_rounds": 5,
+  "min_large_rounds": 4,
   "budget_seconds": 0
 })
 ```
@@ -97,7 +98,7 @@ bma_blind_check({
 
 先看 `bma_blind_check action:"status"` 的清单，拿到 `R1…Rn` 和 `path`。对每一篇：
 
-1. **读**：`bma_literature_ingest` 处理该参考文件（或在 note 后读 `blind/refs/<id>/text.txt`），至少读摘要 + 结果/方法关键段；能做全文就全文。不要只看标题。
+1. **读**：`bma_literature_ingest` 处理该参考文件（或在 note 后读 `blind/refs/<id>/text.txt`），至少读摘要 + 结果/方法关键段；能做全文就全文。不要只看标题。**参考文献 PDF 的公式层也可能损坏**：若 ingest 返回 `math_broken=true`，按普通工作流的公式层硬规则，用该参考文件自己的 `equations/crops/*.png`（或对**参考文献**调用 `bma_literature_equations`）逐张 `read_image` 转录；不要用 `text.txt` 中的乱码公式，也不要用它去反推参数。主文献 PDF 仍被封印，公式裁图工具对主文献同样返回 `BMA_SEALED`。
 2. **记**：`bma_blind_note`，`note_json`：
 
 ```json
@@ -138,50 +139,13 @@ bma_blind_check({
 - 摘要没给的机制/参数，明确标注“文献未给/assumed/fitted”；模型是对摘要问题的**盲预测**，不是对主文献结果的拟合。
 - 结构分析、仿真、拟合按普通流程做；自写 Newton/FEM/延拓先过 A2/A3（见 `bio-modeling-workflow` 6.5）。
 
-### B5 自检循环（至少 3 轮，工具强制）
+### B5 嵌套自检（每个大自检内嵌≥5轮干净小自检，大自检≥4轮，工具强制）
 
-每一轮都必须是“检查 → 找问题 → 修补/重建模 → 再检查”，不是复述上一轮。用 `bma_blind_check action:"round"`：
+完整字段、round JSON 与问题台账规则见 `references/bl-nested.md`。要点：
 
-```json
-{
-  "summary": "≥80 字：本轮查了什么、发现什么、怎么修、下轮做什么",
-  "checks": [
-    {"name": "alignment", "result": "pass|fail|skipped", "evidence": "对应成功判据/工具返回/数值"},
-    {"name": "coverage", "result": "pass", "evidence": "read n/n; limited 0"},
-    {"name": "spec", "result": "pass", "evidence": "bma_model_validate valid=true"},
-    {"name": "structure", "result": "pass", "evidence": "conservation 2 laws; stable SS"},
-    {"name": "numerics", "result": "pass", "evidence": "simulate t=0..30 min; r_rel=..."},
-    {"name": "evidence", "result": "pass", "evidence": "每个参数有 quote/assumed 标记"}
-  ],
-  "issues": [
-    {"category": "identifiability", "severity": "P1", "title": "…", "detail": "…"},
-    {"id": "I1", "status": "fixed", "fix_kind": "model|parameter|evidence|report|method",
-     "fix": "≥20 字怎么改的", "evidence": "≥10 字修复后的验证结果"}
-  ],
-  "model_specs": [{"name": "m1", "spec_path": "<run>/models/m1/spec.json", "role": "primary"}],
-  "elapsed_seconds": 600
-}
-```
-
-每轮至少包含 `alignment`、`evidence`、`integrity` 三项检查（工具只强制 ≥3 个 check，不要只挑最容易的三项）；下面 7 个维度按模型能力取舍，`skipped` 必须写 reason：
-
-1. **对齐**：模型状态/输出是否真的回答 B2 的问题与成功判据（不是回答别的问题）。
-2. **覆盖**：`coverage` 是否完整；`limited` 是否登记；有没有把题录当全文。
-3. **机制**：≥2 候选、取舍理由、可证伪预测。
-4. **结构**：`bma_model_validate`、`bma_model_analyze`（守恒/稳态/量纲）。
-5. **数值**：仿真/拟合/敏感性/可辨识性；自写求解器 A2/A3；收敛/预算。
-6. **证据**：参数值可溯源；quote 来自参考文献；assumed/fitted 标清。
-7. **报告/诚信**：未读、未跑、不可辨识、超预算必须写明，不能声称完成。
-
-问题台账规则（工具强制）：
-
-- 每条问题必须有 `category`（evidence/coverage/units/structure/parameters/identifiability/numerics/reproduction/reporting/other）、`severity` P0–P3、`title`、`detail`。
-- `fixed`：`fix` ≥20 字、`fix_kind`、`evidence` ≥10 字。
-- `impossible`：`reason` ≥80 字 + `why_general` ≥60 字（为什么不是预算问题，而是原理上不可解）+ `evidence` ≥20 字（试过什么、为什么失败）。
-- `over_budget`：`reason` ≥80 字 + `evidence` ≥20 字 + `budget:{spent_s,limit_s}`，且 `spent_s ≥ 2*limit_s`。
-- 任何 `fix_kind:"model"` 必须提交新的 `model_specs` 且 spec SHA-256 与上一轮不同；只改措辞不算重建模。
-- 每轮新增/关闭问题都要在下轮可见；不要用“已修复”关闭一个没有具体修复动作的问题。
-
+- 先用 `scope:"small"` 修 error；含 fail 或 open error 的提交只是 attempt，不占轮次，修完再交干净轮次。
+- 每个大自检内先完成至少 5 轮干净小自检，再用 `scope:"large"` 修 impossible/模型级问题；可 `fix_kind:"rebuild"` 推倒重建；大自检至少 4 轮。
+- `impossible`/`over_budget` 只能在大自检关闭，需 `level:"impossible"`、`rebuild_attempts≥1`、issue 发现后实际 hash 变化的新 `model_specs`，且 BL-6 论证齐全；不得因预算放弃解决。
 ### B6 冻结 + 停止
 
 ```json
@@ -191,7 +155,7 @@ bma_blind_check({"run_dir": "<run_dir>", "action": "freeze",
 
 - 冻结会对每个 spec 跑 `bma_model_validate`（含 `metadata.coupled_species`），必须 `valid=true`；hash 记录在协议里。
 - 0.16.0 起 freeze 还会卡：BL-1 无 missing/open-high、BL-2 无 missing、BL-3 等价类 ≥ min、BL-4 `identifiability_actions.json` 存在且 open=0。缺一项会直接报错，不会先冻结再补。
-- 然后 `action:"stop"`。工具会计算：目标已记录、参考文献 read/limited 全覆盖、轮次 ≥ min_rounds、无 open 问题、BL-1..BL-4 门、impossible/over_budget 论证齐全（含 `data_needed`）、模型已冻结。任何一项不满足都会 `BMA_STOP_BLOCKED` 并列出原因。
+- 然后 `action:"stop"`。工具会计算：目标已记录、参考文献 read/limited 全覆盖、小自检 ≥5 干净轮且大自检 ≥4 干净轮、无 open 问题、BL-1..BL-4 门、impossible/over_budget 论证齐全（含 `data_needed`、`rebuild_attempts≥1`）、模型已冻结。任何一项不满足都会 `BMA_STOP_BLOCKED` 并列出原因。
 - `verdict:"passed"` 表示没有剩余不可解问题；`verdict:"stopped_with_limits"` 表示有 impossible/over_budget 项，必须写 ≥60 字 `note`。
 - stop 写入 `blind/blind_summary.md`，这是报告必须嵌入的小节（含含糊表述、耦合物种、等价类、可辨识性动作与问题台账）。
 - `impossible` 必须写 `data_needed`（需要什么数据/实验才能解）；缺了在 round 阶段就报 `BMA_ISSUE_INVALID`。

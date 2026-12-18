@@ -4,6 +4,74 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer 2.0](https://semver.org/lang/zh-CN/)。
 更新纪律见 `docs/VERSIONING.md`。
 
+## [1.9.0] - 2026-12-15
+
+**BLIND-LIT 0.19.0：每个大自检内部嵌套至少 5 轮干净小自检，而不是全局共用 5 轮。**
+
+### Changed
+- 新协议 `rules_version="0.19.0"`：每个 `scope:"large"` 自检必须内嵌至少 `min_small_rounds`（默认 5）轮新的干净小自检；大自检总数至少 `min_large_rounds`（默认 4），因此完整盲建至少需要 4×5=20 轮干净小自检。
+- 当前大自检组内干净小自检不足时，大自检提交返回 `BMA_LARGE_UNFRAMED`（提示当前组内还差几轮），不再允许只做全局 5 轮小自检后反复提交大自检。
+- `large_rounds[]` 记录新增 `nested_small_rounds`；状态新增 `small_since_large`、`per_large_small`；`blind_summary.md` 按大自检显示内嵌小自检数。
+- 0.18.0 旧协议保持兼容（全局 5 小 + 大自检前至少 1 小）；1.8.0 的失败提交不占轮次、issue 分层、`rebuild`、实际模型 hash 变化要求全部保留。
+
+### Tests
+- `test_blind_protocol.m`：4 个大自检，每个前有 5 轮新的干净小自检（共 20 轮）。
+- `test_blind_nested_rounds.m`：增加“当前组只有 1 轮小自检时大自检被拒”的 `BMA_LARGE_UNFRAMED` 断言；其余大自检流程补足每大自检 5 轮小自检。
+- `plugin-smoke.mjs`：5 小 + 大自检，循环 4 个大自检，每个大自检前补 5 轮小自检。
+
+### Compatibility
+- MINOR：新规则只对 `rules_version>=0.19.0` 的 blind run 生效；0.15–0.18 旧协议保持原行为；工具名/必填参数/`bma.modelSpec.v1` 不变。
+
+## [1.8.0] - 2026-12-15
+
+**BLIND-LIT 0.18.0：嵌套小/大自检，允许推倒重建，error 修复不占轮次。**
+
+### Added
+- **嵌套自检**：`bma_blind_check action:"round"` 的 `round.scope` 支持 `small`（默认，修 error）与 `large`（修 impossible/模型级问题）。新协议 `rules_version="0.18.0"` 默认 `min_small_rounds=5`、`min_large_rounds=4`；`bma_blind_start` 新增可选 `min_small_rounds`/`min_large_rounds`（`min_rounds` 保留为小自检旧别名，新协议至少夹到 5）。
+- **失败尝试不占轮次**：含 `fail` 检查或仍有 open error 的 small 提交只写入 `attempts`，不增加 `small_rounds_completed`；修复后再交干净轮次才算一轮。`large` 回合要求至少有一轮新的干净 small 在前（嵌套），且只有干净提交才计入 `large_rounds_completed`。
+- **大自检可推倒重建**：新增 `fix_kind:"rebuild"`（需提交 hash 变化的新 `model_specs`）；issue 新增 `level:"error"|"impossible"`、`rebuild_attempts`、`found_scope`/`closed_scope`、`found_model_hashes`。`impossible`/`over_budget` 只能在大自检关闭，且要求 `level:"impossible"`、`rebuild_attempts>=1`、**issue 发现后实际有 hash 变化的 model_specs** 与 BL-6 论证字段齐全；口头重建会被 `BMA_MODEL_UNCHANGED` 拒绝。
+- **预算立场**：新协议不设默认时间上限（`budget_seconds=0`），`min_rounds` 可调高到 50、大自检可调高到 20；`over_budget` 只在确实极端超预算且已尝试重建时使用。`bma_blind_start` 的 `min_rounds` 默认不再限制为 3。
+- **状态/摘要**：`bma_blind_check` 返回新增 `small_rounds_completed`、`large_rounds_completed`、`min_small_rounds`、`min_large_rounds`、`attempts`、`model_rebuilds`；`round` 结果含 `scope`/`counted`/`attempt`/`number`；`blind_summary.md` 按小/大自检与 issue 层级展示。
+
+### Tests
+- 新增 `matlab/tests/test_blind_nested_rounds.m`：大自检前无小自检被拒、失败 small 不计数、small 不能处理 impossible、缺 `rebuild_attempts` 被拒、impossible 大自检计数、`fix_kind="rebuild"` 更换 spec hash 后计数。
+- `test_blind_protocol.m` 改为先跑 5 个干净小自检 + 4 个大自检（每个大自检前有新的干净小自检）；`plugin-smoke.mjs` 同步。
+- 旧 0.15–0.17 协议仍按单一 `rounds`/`min_rounds` 兼容，不被新最小轮数追溯阻塞。
+
+### Compatibility
+- MINOR：新协议才启用嵌套规则；`bma_blind_start`/`bma_blind_check` 只增可选参数/返回字段，旧工具名与必填参数不变，`bma.modelSpec.v1` 不变。
+
+## [1.7.2] - 2026-12-15
+
+**BLIND-LIT 封印补漏：公式裁图工具不得渲染受封印的主文献。**
+
+### Fixed
+- 1.7.0 的 `bma_literature_equations` / `bma.io.extractPdfMath` 直接读取并渲染 PDF，未经过 `bma.blind.enforceSeal`，盲建期间可绕过摘要封印查看主文献公式/图表。1.7.2 起 `bma.io.extractPdfMath` 新增可选 `RunDir` 参数并在渲染前调用 `bma.blind.enforceSeal`；`literature.equations` 工具自动传入当前 `run_dir`，因此受封印的主文献 PDF 在创建任何裁图/`equations.md` 之前被 `BMA_SEALED` 拒绝。
+- 参考文献 PDF 不受影响（只拒绝主文献的规范路径或 SHA-256）；`bma.io.ingest` 内部调用不传 `RunDir`，行为不变。
+- `docs/BLIND_PROTOCOL.md`、`blind-literature-modeling` 与 `bma_literature_equations` 工具描述同步封印说明。
+- `blind-literature-modeling` B3 补充参考文献公式层处理：参考 PDF 出现 `math_broken=true` 时，用该参考自己的 `equations/` 裁图或对参考文献调用 `bma_literature_equations` + `read_image` 转录；不得用乱码 text 公式，主文献 PDF 仍被封印拒绝。
+- 新增 `matlab/tests/test_blind_equations_seal.m`：验证直接 `extractPdfMath(...,'RunDir',runDir)` 与服务层 `literature.equations` 两条路径都被拒绝，且不生成 crops/产物目录。
+
+### Compatibility
+- PATCH：新增可选参数 `RunDir`（仅内部/MATLAB 层），工具名/必填参数/返回字段不变，`bma.modelSpec.v1` 不变；旧的非盲建调用不传 `RunDir` 时行为完全不变。
+
+## [1.7.1] - 2026-12-15
+
+**一致性收口：让 persona 与文档追上 0.18–1.7 的平台层，不改工具面与科学计算。**
+
+### Changed
+- **persona**：G1 接入 1.7.0 公式层硬规则（`math_broken` 时用 `equations/` 裁图 + `read_image`，禁止把 `text.txt` 公式当公式）；G5 要求 `bma_model_validate` 后读 warnings 并用 `bma_evidence_check` 核验 quote；G7/G8 去除“超预算改用 MOL/降维”“原生 PDE 需先降维”的旧指令，改为**经用户明确同意后显式建立观测/降阶模型**，与 1.6.2 硬规则一致；补充 `bma_literature_equations`、`bma_evidence_check`、compute.plan/stencil 与子代理委派说明；盲建模式标题去掉 `0.15.0` 版本标签。
+- **README**：测试数 45→48；原生 PDE 拟合限制改为“经用户同意后显式观测/降阶模型（不得擅自转 1D）”；能力表补充子代理委派。
+- **docs/VERSIONING.md**：修复 0.19–1.1 的缺字/乱码条目，按版本顺序重排并补齐 1.1.1/1.2–1.6.3/1.7.0 兼容性记录；自检说明 25→26 工具。
+- **docs/TOOL_REFERENCE.md**：补 1.5.0（委派）、1.6.0（compute.plan/stencil）、1.6.1（PDE 预算）、1.6.2（禁止擅自降维）、1.6.3（撤销 dt 收紧）；同步 `bma_model_simulate`/`bma_pde_simulate`/`bma_model_fit`/`bma_blind_start` 的当前选项。
+- **docs/DESIGN.md**：新增 §1.1“当前平台层（0.18–1.7 更新）”，说明 26 工具、control/worker、pybma、子代理、公式层与硬约束；修正 0.8.0 原生 PDE 拟合段落中的降维表述。
+- **docs/USAGE.md / MODELING_METHODOLOGY.md**：BLIND-LIT 标题去掉 `0.15.0` 旧标签。
+- **docs/ACCEPTANCE.md**：新增 §7.28 一致性收口记录，并说明 0.18–1.6 的测试记录需回看 CHANGELOG 与当前测试。
+
+### Notes
+- PATCH：无工具名/必填参数/返回字段变化，`bma.modelSpec.v1` 不变，MATLAB 科学代码不变；仅 persona 与文档同步。
+- 需要重装 bundle 后新会话生效；`check_agent`/`check_skills`/`check_isolation` 结果见 ACCEPTANCE §7.28。
+
 ## [1.7.0] - 2026-12-06
 
 **公式层恢复：文本层只做导航，公式内容以渲染图为准。**

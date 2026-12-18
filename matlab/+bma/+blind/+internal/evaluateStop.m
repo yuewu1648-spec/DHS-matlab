@@ -17,6 +17,24 @@ cov = bma.blind.internal.computeCoverage(refs);
 issues = bma.blind.internal.asStructList(p.selfcheck.issues);
 rounds = numel(p.selfcheck.rounds);
 minR = double(p.options.min_rounds);
+newRules = bma.blind.internal.rulesAtLeast(p, '0.18.0');
+if newRules
+    roundsSmall = numel(p.selfcheck.small_rounds);
+    roundsLarge = numel(p.selfcheck.large_rounds);
+    smallSinceLarge = roundsSmall;
+    if ~isempty(p.selfcheck.large_rounds)
+        smallSinceLarge = roundsSmall - double(getField( ...
+            p.selfcheck.large_rounds{end}, 'small_rounds_total', 0));
+    end
+    minSmall = double(p.options.min_small_rounds);
+    minLarge = double(p.options.min_large_rounds);
+else
+    roundsSmall = rounds;
+    roundsLarge = 0;
+    smallSinceLarge = 0;
+    minSmall = minR;
+    minLarge = 0;
+end
 reasons = {};
 
 q = '';
@@ -31,8 +49,10 @@ end
 strictNew = bma.blind.internal.rulesAtLeast(p, '0.16.0');
 ambScan = struct('detected', {{}}, 'missing', {{}});
 missingAmb = {};
+missingAmbAdv = {};
 openHigh = {};
 missingCoupled = {};
+missingCoupledAdv = {};
 eqEntries = {};
 minEq = 1;
 ident = struct('exists', false, 'open', 0, 'total', 0, 'status', 'missing');
@@ -144,7 +164,35 @@ elseif cov.total > 0 && cov.no_modeling == cov.total
     reasons{end + 1} = '全部参考文献都被标为无建模价值：不满足“每篇都要看并提取可用信息”的要求。'; %#ok<AGROW>
 end
 
-if rounds < minR
+if newRules
+    if bma.blind.internal.rulesAtLeast(p, '0.19.0')
+        if roundsLarge < minLarge
+            reasons{end + 1} = sprintf( ...
+                '大自检干净轮次不足：%d/%d（每个大自检内需嵌套至少 %d 个干净小自检）', ...
+                roundsLarge, minLarge, minSmall); %#ok<AGROW>
+        end
+        for k = 1:numel(p.selfcheck.large_rounds)
+            nested = double(getField(p.selfcheck.large_rounds{k}, ...
+                'nested_small_rounds', 0));
+            if nested < minSmall
+                reasons{end + 1} = sprintf( ...
+                    '大自检 #%d 内嵌小自检不足：%d/%d（每个大自检自带多轮小自检）', ...
+                    k, nested, minSmall); %#ok<AGROW>
+            end
+        end
+    else
+        if roundsSmall < minSmall
+            reasons{end + 1} = sprintf( ...
+                '小自检干净轮次不足：%d/%d（小自检修 error；失败/带 open error 的提交不算轮次）', ...
+                roundsSmall, minSmall); %#ok<AGROW>
+        end
+        if roundsLarge < minLarge
+            reasons{end + 1} = sprintf( ...
+                '大自检干净轮次不足：%d/%d（大自检修 impossible，可推倒重建模型）', ...
+                roundsLarge, minLarge); %#ok<AGROW>
+        end
+    end
+elseif rounds < minR
     reasons{end + 1} = sprintf('自检轮次不足：%d/%d（每轮都要记录检查项与问题）', ...
         rounds, minR); %#ok<AGROW>
 end
@@ -163,13 +211,15 @@ for k = 1:numel(issues)
         if numel(strtrim(char(getStr(issues{k}, 'reason', '')))) < 80 || ...
                 numel(strtrim(char(getStr(issues{k}, 'why_general', '')))) < 60 || ...
                 numel(strtrim(char(getStr(issues{k}, 'evidence', '')))) < 20 || ...
-                (needData && numel(strtrim(char(getStr(issues{k}, 'data_needed', '')))) < 20)
+                (needData && numel(strtrim(char(getStr(issues{k}, 'data_needed', '')))) < 20) || ...
+                (newRules && double(getNum(issues{k}, 'rebuild_attempts', 0)) < 1)
             badClosed{end + 1} = id; %#ok<AGROW>
         end
     elseif strcmp(s, 'over_budget')
         [okBudget, ~] = validBudget(getField(issues{k}, 'budget', struct()));
         if ~okBudget || numel(strtrim(char(getStr(issues{k}, 'reason', '')))) < 80 || ...
-                numel(strtrim(char(getStr(issues{k}, 'evidence', '')))) < 20
+                numel(strtrim(char(getStr(issues{k}, 'evidence', '')))) < 20 || ...
+                (newRules && double(getNum(issues{k}, 'rebuild_attempts', 0)) < 1)
             badClosed{end + 1} = id; %#ok<AGROW>
         end
     end
@@ -195,6 +245,14 @@ st.reasons = reasons;
 st.coverage = cov;
 st.rounds = rounds;
 st.min_rounds = minR;
+st.small_rounds = roundsSmall;
+st.large_rounds = roundsLarge;
+st.small_since_large = smallSinceLarge;
+st.per_large_small = bma.blind.internal.rulesAtLeast(p, '0.19.0');
+st.min_small_rounds = minSmall;
+st.min_large_rounds = minLarge;
+st.attempts = numel(p.selfcheck.attempts);
+st.model_rebuilds = double(getField(p.selfcheck, 'model_rebuilds', 0));
 st.issues = bma.blind.internal.issueStats(issues);
 st.model = struct('frozen', logical(p.model.frozen), ...
     'current', double(p.model.current), 'versions', numel(p.model.versions));
@@ -272,5 +330,14 @@ if isstruct(s) && isfield(s, f)
     v = s.(f);
 else
     v = d;
+end
+end
+
+function v = getNum(s, f, d)
+v = getField(s, f, d);
+if isempty(v) || ~isnumeric(v)
+    v = d;
+else
+    v = double(v);
 end
 end

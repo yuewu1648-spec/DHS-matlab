@@ -49,6 +49,7 @@ p.addParameter('ScanCrops', false, @(x)islogical(x) || isnumeric(x));
 p.addParameter('MinCropPoints', 10, @(x)isnumeric(x) && isscalar(x));
 p.addParameter('MaxBandPoints', 420, @(x)isnumeric(x) && isscalar(x));
 p.addParameter('Python', '', @(x)ischar(x) || isstring(x));
+p.addParameter('RunDir', '', @(x)ischar(x) || isstring(x));
 p.parse(varargin{:});
 opts = p.Results;
 
@@ -61,6 +62,12 @@ if ~isfile(pdfPath)
     out.warnings{end+1} = sprintf('PDF 不存在：%s', pdfPath);
     out.error = 'file_not_found';
     return
+end
+% BLIND-LIT: rendering formula crops of the sealed primary would leak its
+% contents just like ingest. Keep this check here (defense in depth) in
+% addition to the tool dispatch boundary.
+if ~isempty(opts.RunDir)
+    bma.blind.enforceSeal(char(opts.RunDir), pdfPath);
 end
 bma.util.ensureDir(outDir);
 

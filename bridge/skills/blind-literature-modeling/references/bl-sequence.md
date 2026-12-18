@@ -4,7 +4,7 @@
 
 ```text
 todo_write(B0..B8)
-bma_blind_start(primary_path, references_dir, min_rounds=3)
+bma_blind_start(primary_path, references_dir, min_small_rounds=5, min_large_rounds=4)
 read(blind/primary_abstract.md)
 bma_blind_check(action="goal", goal_json={question, success_criteria, ambiguities:[...]})
 bma_blind_check(action="coupled_species", coupled_species_json=[...])
@@ -17,9 +17,11 @@ bma_model_analyze/simulate/fit/...  # 按需
 bma_model_identifiability(spec_path, data_csv?, run_dir)  # 生成 identifiability_actions.json
 bma_blind_check(action="identifiability", actions_json=[{id,status,resolution}])
 bma_blind_check(action="equivalence", equivalence_json=[...])
-for round in 1..min_rounds:
-    bma_blind_check(action="round", round_json={summary, checks, issues, model_specs})
-    if open issues: 修补 -> 重新 validate/analyze -> 下一轮
+for j in 1..4:                      # 每个大自检内嵌至少 5 轮小自检
+    for i in 1..5:                  # 小自检修 error；失败/有 open error 的提交不计轮次
+        bma_blind_check(action="round", round_json={scope:"small", summary, checks, issues, model_specs})
+        if fail/open error: 修复 -> 重新 validate/analyze -> 再交干净轮次
+    bma_blind_check(action="round", round_json={scope:"large", summary, checks, issues, model_specs})
 bma_blind_check(action="freeze", models_json=[{name,spec_path,role:"primary"}])
 bma_blind_check(action="stop", verdict="passed|stopped_with_limits", note=...)
 # 可选（用户要求）：

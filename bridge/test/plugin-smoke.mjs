@@ -158,7 +158,6 @@ const blindStart = await callTool('bma_blind_start', {
   primary_path: blindPrimary,
   references_dir: blindRefDir,
   run_dir: blindRun,
-  min_rounds: 2,
   work_dir: workDirArg,
 })
 check(/Blind-LIT protocol sealed/.test(blindStart.summary) && /We ask whether transporter abundance/.test(blindStart.summary),
@@ -303,22 +302,31 @@ const roundArgs = {
     { name: 'spec', result: 'pass', evidence: 'bma_model_validate returned valid=true for the enzyme skeleton' },
   ],
 }
-const round1 = await callTool('bma_blind_check', {
-  run_dir: blindRun,
-  action: 'round',
-  round_json: JSON.stringify(roundArgs),
-  work_dir: workDirArg,
-})
-const round2 = await callTool('bma_blind_check', {
+const callRound = async (scope, label) => callTool('bma_blind_check', {
   run_dir: blindRun,
   action: 'round',
   round_json: JSON.stringify({
     ...roundArgs,
-    summary: 'Round two re-checks the same dimensions after re-reading the note, adds the falsifiable prediction to the report and confirms that no open issue remains before freezing.',
+    scope,
+    summary: `${label}: ${scope} self-check re-checks alignment, coverage, specification validity and numerical behavior; all checks pass and no open issue remains.`,
   }),
   work_dir: workDirArg,
 })
-check(/round 2/.test(round2.summary), 'bma_blind_check appends self-check rounds')
+// 0.18 nested self-check: >=5 clean small rounds and >=4 clean large rounds,
+// with a fresh small round before each large round.
+for (let i = 1; i <= 5; i++) {
+  await callRound('small', `Small round ${i}`)
+}
+let lastRound
+for (let j = 1; j <= 4; j++) {
+  if (j > 1) {
+    for (let k = 1; k <= 5; k++) {
+      await callRound('small', `Small nested ${j}.${k}`)
+    }
+  }
+  lastRound = await callRound('large', `Large round ${j}`)
+}
+check(/large 4\/4/.test(lastRound.summary), 'bma_blind_check appends nested small/large self-check rounds')
 const freeze = await callTool('bma_blind_check', {
   run_dir: blindRun,
   action: 'freeze',

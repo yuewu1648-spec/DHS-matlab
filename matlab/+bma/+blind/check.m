@@ -289,6 +289,364 @@ end
 
 % ===========================================================================
 function [p, info] = applyRound(workDir, p, params)
+%APPLYROUND Dispatch nested (0.18+) or legacy self-check rounds.
+if bma.blind.internal.rulesAtLeast(p, '0.18.0')
+    [p, info] = applyNestedRound(workDir, p, params);
+else
+    [p, info] = applyRoundLegacy(workDir, p, params);
+end
+end
+
+% ===========================================================================
+function [p, info] = applyNestedRound(workDir, p, params)
+rd = getField(params, 'round', struct());
+if ~isstruct(rd)
+    error('bma:blind:round_invalid', 'round 必须是 JSON 对象。');
+end
+scope = 'small';
+if isstruct(params) && isfield(params, 'scope') && ~isempty(params.scope)
+    scope = char(string(params.scope));
+elseif isstruct(rd) && isfield(rd, 'scope') && ~isempty(rd.scope)
+    scope = char(string(rd.scope));
+end
+scope = lower(strtrim(scope));
+if ~any(strcmp(scope, {'small', 'large'}))
+    error('bma:blind:round_invalid', ...
+        'round.scope 必须是 small（小自检，修 error）或 large（大自检，修 impossible）。');
+end
+summary = strtrim(char(getStr(rd, 'summary', '')));
+if numel(summary) < 80
+    error('bma:blind:round_invalid', ...
+        'round.summary 必须 ≥80 字符：说明本轮检查了什么、发现了什么、怎么修补。');
+end
+checks = bma.blind.internal.asStructList(getField(rd, 'checks', {}));
+if numel(checks) < 3
+    error('bma:blind:round_invalid', ...
+        'round.checks 至少 3 项（例如 spec / structure / numerics / evidence / coverage）。');
+end
+checkResults = {'pass', 'fail', 'skipped'};
+hasFail = false;
+for k = 1:numel(checks)
+    c = checks{k};
+    if ~isstruct(c)
+        error('bma:blind:round_invalid', 'checks(%d) 必须是对象。', k);
+    end
+    name = strtrim(char(getStr(c, 'name', '')));
+    result = lower(strtrim(char(getStr(c, 'result', ''))));
+    evidence = strtrim(char(getStr(c, 'evidence', '')));
+    if isempty(name)
+        error('bma:blind:round_invalid', 'checks(%d).name 不能为空。', k);
+    end
+    if ~any(strcmp(result, checkResults))
+        error('bma:blind:round_invalid', ...
+            'checks(%d).result 必须是 pass/fail/skipped。', k);
+    end
+    if isempty(evidence)
+        error('bma:blind:round_invalid', ...
+            'checks(%d) (%s) 必须给 evidence（工具返回/数值/文件路径）。', k, name);
+    end
+    if strcmp(result, 'fail')
+        hasFail = true;
+    end
+end
+issueInputs = bma.blind.internal.asStructList(getField(rd, 'issues', {}));
+if hasFail && isempty(issueInputs)
+    error('bma:blind:round_invalid', ...
+        '本轮有 fail 检查项，但 issues 为空：失败必须落成可追踪的问题。');
+end
+modelInputs = bma.blind.internal.asStructList(getField(rd, 'model_specs', {}));
+modelSpecs = hashModels(workDir, modelInputs);
+prevModelHashes = previousModelHashes(p);
+
+% A large self-check must be nested after at least one clean small self-check
+% since the previous completed large self-check.
+if strcmp(scope, 'large')
+    nSmall = numel(p.selfcheck.small_rounds);
+    lastSmall = 0;
+    if ~isempty(p.selfcheck.large_rounds)
+        lastSmall = double(getField(p.selfcheck.large_rounds{end}, ...
+            'small_rounds_total', 0));
+    end
+    nestedNeed = 1;
+    if bma.blind.internal.rulesAtLeast(p, '0.19.0')
+        nestedNeed = double(p.options.min_small_rounds);
+    end
+    if (nSmall - lastSmall) < nestedNeed
+        error('bma:blind:large_unframed', ...
+            ['当前大自检内嵌的干净小自检不足：%d/%d（小自检修 error，大自检修 impossible）；' ...
+             '请先用 action:"round" + scope:"small" 修完 errors，再发起大自检。'], ...
+            nSmall - lastSmall, nestedNeed);
+    end
+end
+
+attemptNo = numel(p.selfcheck.attempts) + 1;
+issues = p.selfcheck.issues;
+nextIssue = nextIssueNumber(issues);
+added = {};
+closedNow = {};
+modelFix = false;
+rebuildFix = false;
+modelChanged = false;
+
+for k = 1:numel(issueInputs)
+    in = issueInputs{k};
+    if ~isstruct(in)
+        error('bma:blind:issue_invalid', 'issues(%d) 必须是对象。', k);
+    end
+    id = strtrim(char(getStr(in, 'id', '')));
+    if ~isempty(id)
+        idx = findIssue(issues, id);
+        if idx < 0
+            error('bma:blind:issue_unknown', ...
+                'issue id "%s" 不存在；新问题请省略 id 让工具分配。', id);
+        end
+        issue = fillIssueDefaults(issues{idx});
+        before = lower(strtrim(char(getStr(issue, 'status', 'open'))));
+        issue = mergeIssue(issue, in);
+        % New scope rules: impossible findings belong to large self-checks.
+        if strcmpi(before, 'open') && any(strcmpi(char(getStr(issue, 'status', '')), ...
+                {'impossible', 'over_budget'}))
+            issue.level = 'impossible';
+        end
+        NestedIssue = enforceNestedIssue(issue, false, scope);
+        issue = NestedIssue;
+        issue = validateIssue(issue, false, true);
+        issue = enforceNestedIssue2(issue, scope);
+        issue = requireModelChangeForTerminal(issue, prevModelHashes, modelSpecs);
+        after = lower(strtrim(char(getStr(issue, 'status', 'open'))));
+        if strcmp(after, 'fixed') && any(strcmpi(char(getStr(issue, 'fix_kind', '')), ...
+                {'model', 'rebuild'}))
+            modelFix = true;
+        end
+        if strcmp(after, 'fixed') && strcmpi(char(getStr(issue, 'fix_kind', '')), 'rebuild')
+            rebuildFix = true;
+        end
+        if ~strcmp(before, after) && isTerminal(after)
+            issue.closed_round = attemptNo;
+            issue.closed_scope = scope;
+            closedNow{end + 1} = id; %#ok<AGROW>
+        end
+        issue.updated_at = bma.util.nowIso();
+        issues{idx} = issue;
+    else
+        issue = fillIssueDefaults(struct());
+        issue.id = sprintf('I%d', nextIssue);
+        nextIssue = nextIssue + 1;
+        issue = mergeIssue(issue, in);
+        if isempty(strtrim(char(getStr(issue, 'status', ''))))
+            issue.status = 'open';
+        end
+        if any(strcmpi(issue.status, {'impossible', 'over_budget'}))
+            issue.level = 'impossible';
+        elseif isempty(strtrim(char(getStr(issue, 'level', ''))))
+            issue.level = 'error';
+        end
+        issue.found_scope = scope;
+        issue.found_round = attemptNo;
+        issue.found_model_hashes = prevModelHashes;
+        issue.created_at = bma.util.nowIso();
+        issue.updated_at = issue.created_at;
+        issue = validateIssue(issue, true, true);
+        issue = enforceNestedIssue2(issue, scope);
+        issue = requireModelChangeForTerminal(issue, prevModelHashes, modelSpecs);
+        if isTerminal(issue.status)
+            issue.closed_round = attemptNo;
+            issue.closed_scope = scope;
+            closedNow{end + 1} = issue.id; %#ok<AGROW>
+        end
+        if strcmp(issue.status, 'fixed') && any(strcmpi(char(getStr(issue, 'fix_kind', '')), ...
+                {'model', 'rebuild'}))
+            modelFix = true;
+        end
+        if strcmp(issue.status, 'fixed') && strcmpi(char(getStr(issue, 'fix_kind', '')), 'rebuild')
+            rebuildFix = true;
+        end
+        issues{end + 1} = issue;
+        added{end + 1} = issue.id; %#ok<AGROW>
+    end
+end
+
+% ---- model-change evidence ----------------------------------------------
+if ~isempty(modelSpecs)
+    modelChanged = isempty(prevModelHashes) || ~sameHashSet(prevModelHashes, modelHashes(modelSpecs));
+end
+if modelFix
+    if isempty(modelSpecs)
+        error('bma:blind:model_unchanged', ...
+            ['本轮有 fix_kind="model/rebuild" 的修复，但 round.model_specs 为空。' ...
+             '重新建模后必须提交新的 spec 快照（name + spec_path），否则无法证明修补过。']);
+    end
+    if ~modelChanged
+        error('bma:blind:model_unchanged', ...
+            ['fix_kind="model/rebuild" 声明修复了模型，但 spec 的 SHA-256 与上一轮完全相同。' ...
+             '请真正修改/重建模型后再记录，或在 fix_kind 中如实写成 evidence/method。']);
+    end
+end
+
+% ---- count completed rounds; failed/error attempts do not consume a round ----
+openErrors = {};
+openImpossible = {};
+allOpen = {};
+for k = 1:numel(issues)
+    s = lower(strtrim(char(getStr(issues{k}, 'status', 'open'))));
+    if ~strcmp(s, 'open')
+        continue
+    end
+    allOpen{end + 1} = char(getStr(issues{k}, 'id', '')); %#ok<AGROW>
+    if strcmpi(char(getStr(issues{k}, 'level', 'error')), 'impossible')
+        openImpossible{end + 1} = char(getStr(issues{k}, 'id', '')); %#ok<AGROW>
+    else
+        openErrors{end + 1} = char(getStr(issues{k}, 'id', '')); %#ok<AGROW>
+    end
+end
+if strcmp(scope, 'small')
+    counted = ~hasFail && isempty(openErrors);
+else
+    counted = ~hasFail && isempty(openErrors) && isempty(openImpossible);
+end
+elapsed = getNum(rd, 'elapsed_seconds', 0);
+attempt = struct('attempt', attemptNo, 'scope', scope, 'at', bma.util.nowIso(), ...
+    'summary', summary, 'checks', {checks}, 'issues_added', {added}, ...
+    'issues_closed', {closedNow}, 'issues_open', {allOpen}, ...
+    'model_specs', {modelSpecs}, 'elapsed_seconds', elapsed, 'counted', counted);
+p.selfcheck.attempts{end + 1} = attempt;
+p.selfcheck.issues = issues;
+if modelChanged
+    if ~isempty(modelSpecs)
+        p.model.latest = struct('round', 0, 'attempt', attemptNo, ...
+            'models', {modelSpecs}, 'at', bma.util.nowIso());
+    end
+    if p.model.frozen
+        p.model.frozen = false;
+        p.warnings{end + 1} = '自检修改了模型，之前冻结的版本已失效；stop 前必须重新 freeze。';
+    end
+    if rebuildFix
+        p.selfcheck.model_rebuilds = p.selfcheck.model_rebuilds + 1;
+    end
+end
+p.selfcheck.elapsed_seconds = p.selfcheck.elapsed_seconds + max(0, elapsed);
+p.selfcheck.stop = struct('met', false, 'verdict', '', 'note', '', ...
+    'evaluated_at', '', 'reasons', {{'新的自检提交已记录：需重新执行 stop 判定'}});
+roundNo = 0;
+nestedSmall = 0;
+if counted
+    if strcmp(scope, 'small')
+        roundNo = numel(p.selfcheck.small_rounds) + 1;
+        smallTotal = roundNo;
+        largeTotal = numel(p.selfcheck.large_rounds);
+    else
+        roundNo = numel(p.selfcheck.large_rounds) + 1;
+        smallTotal = numel(p.selfcheck.small_rounds);
+        largeTotal = roundNo;
+    end
+    lastSmallCount = 0;
+    if ~isempty(p.selfcheck.large_rounds)
+        lastSmallCount = double(getField(p.selfcheck.large_rounds{end}, ...
+            'small_rounds_total', 0));
+    end
+    if strcmp(scope, 'large')
+        nestedSmall = smallTotal - lastSmallCount;
+    end
+    entry = struct('round', roundNo, 'scope', scope, 'attempt', attemptNo, ...
+        'at', bma.util.nowIso(), 'summary', summary, 'checks', {checks}, ...
+        'issues_added', {added}, 'issues_closed', {closedNow}, ...
+        'issues_open', {allOpen}, 'model_specs', {modelSpecs}, ...
+        'elapsed_seconds', elapsed, 'small_rounds_total', smallTotal, ...
+        'large_rounds_total', largeTotal, 'nested_small_rounds', nestedSmall);
+    if strcmp(scope, 'small')
+        p.selfcheck.small_rounds{end + 1} = entry;
+        p.selfcheck.small_completed = numel(p.selfcheck.small_rounds);
+    else
+        p.selfcheck.large_rounds{end + 1} = entry;
+        p.selfcheck.large_completed = numel(p.selfcheck.large_rounds);
+    end
+    p.selfcheck.rounds{end + 1} = entry;
+    p.selfcheck.rounds_completed = numel(p.selfcheck.rounds);
+end
+info = struct('scope', scope, 'counted', counted, 'number', roundNo, ...
+    'attempt', attemptNo, 'summary', summary, ...
+    'small_completed', numel(p.selfcheck.small_rounds), ...
+    'large_completed', numel(p.selfcheck.large_rounds), ...
+    'nested_small_rounds', nestedSmall, ...
+    'issues_added', {added}, 'issues_closed', {closedNow}, ...
+    'issues_open', {allOpen}, 'model_specs', {modelSpecs}, ...
+    'model_rebuilds', p.selfcheck.model_rebuilds, ...
+    'counted_reason', ternaryText(counted, ...
+        'clean pass counted', 'not counted: fail checks or open issues'));
+end
+
+function issue = enforceNestedIssue(issue, ~, scope)
+if strcmp(scope, 'small') && (strcmpi(char(getStr(issue, 'level', 'error')), 'impossible') || ...
+        any(strcmpi(char(getStr(issue, 'status', '')), {'impossible', 'over_budget'})))
+    error('bma:blind:scope_invalid', ...
+        '小自检只处理 error；impossible/over_budget 问题必须用 scope:"large" 的大自检处理。');
+end
+end
+
+function issue = enforceNestedIssue2(issue, scope)
+status = lower(strtrim(char(getStr(issue, 'status', 'open'))));
+level = lower(strtrim(char(getStr(issue, 'level', 'error'))));
+if strcmp(scope, 'small') && (strcmp(level, 'impossible') || ...
+        any(strcmp(status, {'impossible', 'over_budget'})))
+    error('bma:blind:scope_invalid', ...
+        '小自检只处理 error；impossible/over_budget 问题必须用 scope:"large" 的大自检处理。');
+end
+if any(strcmp(status, {'impossible', 'over_budget'})) && ~strcmp(scope, 'large')
+    error('bma:blind:scope_invalid', ...
+        'impossible/over_budget 只能在大自检（scope:"large"）中关闭。');
+end
+if any(strcmp(status, {'impossible', 'over_budget'}))
+    if ~strcmp(level, 'impossible')
+        error('bma:blind:issue_invalid', ...
+            '关闭为 impossible/over_budget 的问题必须 level="impossible"（大自检）。');
+    end
+    if double(getNum(issue, 'rebuild_attempts', 0)) < 1
+        error('bma:blind:issue_invalid', ...
+            ['关闭为 impossible/over_budget 前必须至少尝试过一次模型修改/重建：' ...
+             '给 rebuild_attempts>=1，并在 evidence 中写明改了什么、为何仍不可解。']);
+    end
+end
+end
+
+function issue = requireModelChangeForTerminal(issue, prevHashes, modelSpecs)
+status = lower(strtrim(char(getStr(issue, 'status', 'open'))));
+if ~any(strcmp(status, {'impossible', 'over_budget'}))
+    return
+end
+current = prevHashes;
+if ~isempty(modelSpecs)
+    current = modelHashes(modelSpecs);
+end
+found = asCellstr(getField(issue, 'found_model_hashes', {}));
+if ~modelChangedSince(found, current)
+    error('bma:blind:model_unchanged', ...
+        ['impossible/over_budget 之前必须实际修改或重建模型（不能只写 rebuild_attempts）：' ...
+         'issue 发现后至少提交过一次 hash 变化的 model_specs，再讨论一般不可解。']);
+end
+end
+
+function tf = modelChangedSince(found, current)
+found = asCellstr(found);
+current = asCellstr(current);
+if isempty(found) && isempty(current)
+    tf = false;
+elseif isempty(found) || isempty(current)
+    tf = true;
+else
+    tf = ~sameHashSet(found, current);
+end
+end
+
+function s = ternaryText(cond, a, b)
+if cond
+    s = a;
+else
+    s = b;
+end
+end
+
+% ===========================================================================
+function [p, info] = applyRoundLegacy(workDir, p, params)
 rd = getField(params, 'round', struct());
 if ~isstruct(rd)
     error('bma:blind:round_invalid', 'round 必须是 JSON 对象。');
@@ -363,7 +721,8 @@ for k = 1:numel(issueInputs)
         issue = validateIssue(issue, false, ...
             bma.blind.internal.rulesAtLeast(p, '0.16.0'));
         after = lower(strtrim(char(getStr(issue, 'status', 'open'))));
-        if strcmp(after, 'fixed') && strcmpi(char(getStr(issue, 'fix_kind', '')), 'model')
+        if strcmp(after, 'fixed') && any(strcmpi(char(getStr(issue, 'fix_kind', '')), ...
+                {'model', 'rebuild'}))
             modelFix = true;
         end
         if ~strcmp(before, after) && isTerminal(after)
@@ -389,7 +748,8 @@ for k = 1:numel(issueInputs)
             issue.closed_round = numel(p.selfcheck.rounds) + 1;
             closedNow{end + 1} = issue.id; %#ok<AGROW>
         end
-        if strcmp(issue.status, 'fixed') && strcmpi(issue.fix_kind, 'model')
+        if strcmp(issue.status, 'fixed') && any(strcmpi(issue.fix_kind, ...
+                {'model', 'rebuild'}))
             modelFix = true;
         end
         issues{end + 1} = issue;
@@ -574,6 +934,7 @@ end
 function issue = mergeIssue(issue, in)
 fields = {'category', 'severity', 'title', 'detail', 'status', ...
     'fix', 'fix_kind', 'reason', 'why_general', 'data_needed', 'evidence', ...
+    'level', 'rebuild_attempts', 'found_scope', 'closed_scope', ...
     'covers_references'};
 for k = 1:numel(fields)
     f = fields{k};
@@ -616,6 +977,13 @@ if ~any(strcmp(status, statuses))
         'issue.status 必须是 open/fixed/impossible/over_budget。');
 end
 issue.status = status;
+if isfield(issue, 'level') && ~isempty(issue.level)
+    issue.level = lower(strtrim(char(issue.level)));
+    if ~any(strcmp(issue.level, {'error', 'impossible'}))
+        error('bma:blind:issue_invalid', ...
+            'issue.level 必须是 error 或 impossible。');
+    end
+end
 if isNew
     if numel(strtrim(char(getStr(issue, 'title', '')))) < 10
         error('bma:blind:issue_invalid', '新 issue.title 必须 ≥10 字符。');
@@ -635,9 +1003,9 @@ if strcmp(status, 'fixed')
         error('bma:blind:issue_invalid', ...
             'status=fixed 的 issue 必须给 fix（≥20 字符，说明怎么改的）。');
     end
-    if ~any(strcmp(issue.fix_kind, {'model', 'parameter', 'evidence', 'report', 'method'}))
+    if ~any(strcmp(issue.fix_kind, {'model', 'rebuild', 'parameter', 'evidence', 'report', 'method'}))
         error('bma:blind:issue_invalid', ...
-            'status=fixed 的 fix_kind 必须是 model/parameter/evidence/report/method。');
+            'status=fixed 的 fix_kind 必须是 model/rebuild/parameter/evidence/report/method。');
     end
     if numel(issue.evidence) < 10
         error('bma:blind:issue_invalid', ...
@@ -774,6 +1142,9 @@ function issue = fillIssueDefaults(issue)
 defaults = struct('id', '', 'category', '', 'severity', '', 'title', '', ...
     'detail', '', 'status', 'open', 'fix', '', 'fix_kind', '', ...
     'reason', '', 'why_general', '', 'data_needed', '', 'evidence', '', ...
+    'level', 'error', 'rebuild_attempts', 0, 'found_scope', 'small', ...
+    'closed_scope', '', ...
+    'found_model_hashes', {{}}, ...
     'budget', struct('spent_s', 0, 'limit_s', 0), ...
     'covers_references', {{}}, 'found_round', 0, 'closed_round', 0, ...
     'created_at', '', 'updated_at', '');
@@ -887,6 +1258,14 @@ r.question = struct('recorded', ~isempty(question), 'question', question, ...
 r.coverage = cov;
 r.rounds_completed = st.rounds;
 r.min_rounds = st.min_rounds;
+r.small_rounds_completed = st.small_rounds;
+r.large_rounds_completed = st.large_rounds;
+r.small_since_large = st.small_since_large;
+r.per_large_small = st.per_large_small;
+r.min_small_rounds = st.min_small_rounds;
+r.min_large_rounds = st.min_large_rounds;
+r.attempts = st.attempts;
+r.model_rebuilds = st.model_rebuilds;
 r.issues = st.issues;
 r.model = st.model;
 r.ambiguities = struct('detected', st.ambiguities.detected, ...
@@ -949,7 +1328,31 @@ if st.coverage.read < st.coverage.total
     steps{end + 1} = '用 bma_blind_note 逐篇登记剩余参考文献（quote 会被逐字校验）';
     return
 end
-if st.rounds < st.min_rounds
+if st.min_large_rounds > 0
+    if ~st.per_large_small && st.small_rounds < st.min_small_rounds
+        steps{end + 1} = sprintf( ...
+            '继续小自检（修 error）：bma_blind_check action:"round", scope:"small"（干净轮次 %d/%d）', ...
+            st.small_rounds, st.min_small_rounds);
+        return
+    end
+    if st.per_large_small && st.small_since_large < st.min_small_rounds
+        steps{end + 1} = sprintf( ...
+            ['当前大自检内嵌小自检：先完成 scope:"small"（干净轮次 %d/%d），' ...
+             '再发起 scope:"large"'], ...
+            st.small_since_large, st.min_small_rounds);
+        return
+    end
+    if st.large_rounds < st.min_large_rounds
+        if ~st.per_large_small && st.small_since_large < 1
+            steps{end + 1} = '先完成一轮新的干净小自检（scope:"small"），再发起大自检（大自检必须嵌套在小自检之后）';
+            return
+        end
+        steps{end + 1} = sprintf( ...
+            '继续大自检（修 impossible，可推倒重建）：action:"round", scope:"large"（干净轮次 %d/%d）', ...
+            st.large_rounds, st.min_large_rounds);
+        return
+    end
+elseif st.rounds < st.min_rounds
     steps{end + 1} = sprintf('继续自检：bma_blind_check action:"round"（%d/%d）', ...
         st.rounds, st.min_rounds);
     return

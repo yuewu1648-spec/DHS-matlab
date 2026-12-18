@@ -60,6 +60,22 @@ end
 if ~isfield(p.options, 'min_rounds') || isempty(p.options.min_rounds)
     p.options.min_rounds = 3;
 end
+newRules = bma.blind.internal.rulesAtLeast(p, '0.18.0');
+if newRules
+    if ~isfield(p.options, 'min_small_rounds') || isempty(p.options.min_small_rounds)
+        p.options.min_small_rounds = max(5, double(p.options.min_rounds));
+    end
+    if ~isfield(p.options, 'min_large_rounds') || isempty(p.options.min_large_rounds)
+        p.options.min_large_rounds = 4;
+    end
+else
+    if ~isfield(p.options, 'min_small_rounds') || isempty(p.options.min_small_rounds)
+        p.options.min_small_rounds = double(p.options.min_rounds);
+    end
+    if ~isfield(p.options, 'min_large_rounds') || isempty(p.options.min_large_rounds)
+        p.options.min_large_rounds = 0;
+    end
+end
 if ~isfield(p.options, 'budget_seconds') || isempty(p.options.budget_seconds)
     p.options.budget_seconds = 0;
 end
@@ -154,10 +170,39 @@ if ~isfield(p.selfcheck, 'rounds')
     p.selfcheck.rounds = {};
 end
 p.selfcheck.rounds = bma.blind.internal.asStructList(p.selfcheck.rounds);
+for f = {'small_rounds', 'large_rounds', 'attempts'}
+    if ~isfield(p.selfcheck, f{1})
+        p.selfcheck.(f{1}) = {};
+    end
+    p.selfcheck.(f{1}) = bma.blind.internal.asStructList(p.selfcheck.(f{1}));
+end
 if ~isfield(p.selfcheck, 'issues')
     p.selfcheck.issues = {};
 end
 p.selfcheck.issues = bma.blind.internal.asStructList(p.selfcheck.issues);
+for k = 1:numel(p.selfcheck.issues)
+    if ~isfield(p.selfcheck.issues{k}, 'level') || isempty(p.selfcheck.issues{k}.level)
+        st = lower(strtrim(char(getFieldOr(p.selfcheck.issues{k}, 'status', 'open'))));
+        if any(strcmp(st, {'impossible', 'over_budget'}))
+            p.selfcheck.issues{k}.level = 'impossible';
+        else
+            p.selfcheck.issues{k}.level = 'error';
+        end
+    end
+    if ~isfield(p.selfcheck.issues{k}, 'rebuild_attempts') || ...
+            isempty(p.selfcheck.issues{k}.rebuild_attempts)
+        p.selfcheck.issues{k}.rebuild_attempts = 0;
+    end
+    if ~isfield(p.selfcheck.issues{k}, 'found_scope')
+        p.selfcheck.issues{k}.found_scope = 'small';
+    end
+    if ~isfield(p.selfcheck.issues{k}, 'closed_scope')
+        p.selfcheck.issues{k}.closed_scope = '';
+    end
+    if ~isfield(p.selfcheck.issues{k}, 'found_model_hashes')
+        p.selfcheck.issues{k}.found_model_hashes = {};
+    end
+end
 if ~isfield(p.selfcheck, 'stop') || ~isstruct(p.selfcheck.stop)
     p.selfcheck.stop = struct();
 end
@@ -173,6 +218,15 @@ if ~isfield(p.selfcheck, 'started_at') || isempty(p.selfcheck.started_at)
 end
 if ~isfield(p.selfcheck, 'rounds_completed')
     p.selfcheck.rounds_completed = numel(p.selfcheck.rounds);
+end
+if ~isfield(p.selfcheck, 'small_completed')
+    p.selfcheck.small_completed = numel(p.selfcheck.small_rounds);
+end
+if ~isfield(p.selfcheck, 'large_completed')
+    p.selfcheck.large_completed = numel(p.selfcheck.large_rounds);
+end
+if ~isfield(p.selfcheck, 'model_rebuilds')
+    p.selfcheck.model_rebuilds = 0;
 end
 
 if ~isfield(p, 'reveal')

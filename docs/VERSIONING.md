@@ -40,7 +40,7 @@
    - `plugin_manager install_bundle { target: "E:\matlab系统建模\bridge" }`
 4. **自检**：
    ```powershell
-   .\scripts\check_agent.ps1        # 版本一致 / manifest / bundle / MATLAB 后端 / 25 工具冒烟 / skill 一致性
+   .\scripts\check_agent.ps1        # 版本一致 / manifest / bundle / MATLAB 后端 / 26 工具冒烟 / skill 一致性
    .\scripts\check_isolation.ps1    # 工作区隔离（两个独立工作区 + agent 源码零改动 + 越界拒绝）
    ```
    两者都必须全绿。
@@ -91,16 +91,28 @@
 - **0.18.1（fit time_unit，PATCH）**：`bma_model_fit` 的 `options.time_unit` 真正生效（`bma.fit.timeFactor` 换算到 `spec.time.unit`）；未传时仍按 spec 单位解释时间列；fitResult 只增 `data` provenance 字段；`bma.modelSpec.v1` 不变。
 - **0.18.2（workflow 重组 + resolveModel 修复，PATCH）**：`bio-modeling-workflow` 去掉版本节、按当前行为合并；`bma.fit.resolveModel` 改用 `which` 解析 `bma.model.build`，直接传 spec 可用；无工具/spec schema 变化。
 - **0.18.3（skill 去版本化收尾，PATCH）**：`matlab-modeling-troubleshooting`/`bio-model-report`/`model-fit-identifiability` 去掉版本追加节并按当前行为重组；无工具/spec schema 变化。
-- **1.1.0（内核并行，MINOR）**：ma.fit.estimate 新增可选 options.parallel（uto|off|N，默认 auto，分批并行且批大小受 early_stop_min_starts 约束，早停语义与串行一致）；ma.model.simulate 新增可选 oscillation（默认 true，行为不变）；ma.fit.simulatePredictions 在拟合路径关闭振荡指标。并行与串行结果逐位一致；时间守卫下的触发时刻可能不同，需要逐位复现时用 parallel:'off'。ma_* 工具名/必填参数不变，ma.modelSpec.v1 不变。
-- **1.0.0（pybma 编排层总目标达成，MAJOR-里程碑）**：新增 pybma/cache.py（内容寻址指纹与命中验证）、un --reuse/--no-cache、pybma cache stats|clear、dag.precheck/fingerprints；TaskResult.state 新增 CACHED（只增）；修复 un_dag 在全部命中时误判 SKIPPED 的缺陷。ma_* 工具面、ma.modelSpec.v1、MATLAB 代码均不变——升级对既有建模流程无破坏性影响。
-- **0.23.0（依赖调度，MINOR）**：Task 增加可选 depends_on；新增 pybma/dag.py（alidate/	opo_order/un_dag）与 un --dag；上游失败时下游返回 state=SKIPPED、error.code=PYBMA_UPSTREAM_FAILED（新增状态值，属只增）。MATLAB 代码、ma_* 工具面与 ma.modelSpec.v1 不变。
-- **0.22.0（运行摘要，MINOR）**：新增 pybma/report.py（pybma.digest.v1 JSON + Markdown）与 pybma report 子命令、un --digest；Markdown 可直接作 ma_report_build 的 extra_sections_json；MATLAB 代码、ma_* 工具面与 ma.modelSpec.v1 不变。
-- **0.21.0（pybma 冷启动校准，MINOR）**：新增 pybma calibrate（分层抽样填充耗时台账）与 pybma run --auto-n（按 plateau 自动选并发度）；cli 内部重构出 _load_tasks/_stratified_sample/_execute（行为不变）；MATLAB 代码、ma_* 工具面与 ma.modelSpec.v1 不变。
- 记录在 un 输出中（只增字段）。
-- **0.20.0（pybma 自适应派发，MINOR）**：新增 `pybma/schedule.py`（`CostModel`/`lpt_order`/`makespan`/`plan_batch`）与 `pybma plan --tasks` / `pybma run --adaptive`；`journal` 记录增加 `method`/`params_key`（只增字段）；MATLAB 代码、`bma_*` 工具面与 `bma.modelSpec.v1` 不变。
 - **0.19.0（pybma 编排层，MINOR）**：新增 `pybma/` Python 包（客户端/并发池/任务策略/产物索引/遥测/台账）与 `scripts/pybma_*.py` 基准脚本；MATLAB 代码、`bma_*` 工具名与参数、`bma.modelSpec.v1` 均不变；新增 `docs/PY_ORCHESTRATION.md`。`pybma` 自带独立版本号（0.1.0），与 agent 版本解耦；其 CLI 与 `bma_*` 工具互不依赖（同一 `.bma/server` 文件协议）。
-- **1.6.0（场计算后端策略 + dt 收紧，MINOR）**：新增 `bma.compute.gpuProbe`/`cfl`/`plan` 与 `bma.pde.stencil`/`stencilRun`（显式 2D/3D 场引擎，CPU/GPU）；`pde.solver` 增加可选值 `stencil`，`auto` 从"等同 toolbox"改为真正按规模/CFL/显存选择（`toolbox` 仍是 1.5.0 原路径），新增可选 `pde.grid.n`；返回只增 `res.plan`；`bma_model_simulate` 默认 `rtol` 1e-6→1e-7（`atol` 仍 1e-9）、原生 PDE 设 `RelTol=1e-7/AbsTol=1e-9` 且默认输出点 51→201、显式场按 CFL 45% 取步；`bma_model_fit` 多起点并行每 worker 限 1 个 BLAS 线程（实测 3.1×→4.9×，结果仍逐位一致）。`bma_*` 工具名/必填参数不变，`bma.modelSpec.v1` 不变。
-- **1.6.1（PDE 时间预算，PATCH）**：`bma_pde_simulate` 的 `max_seconds` 默认 300→1800、RPC `timeoutMs` 30→90 分钟；`res.budget` 只增 `enforced`（toolbox=false，stencil=true）；超时告警文案明确"可能是未收敛中间态"。工具名/必填参数/`bma.modelSpec.v1` 均不变。
-- **1.6.3（撤销 dt 收紧，PATCH）**：`bma_model_simulate` 默认 `rtol` 回到 1e-6；原生 PDE 不再默认覆盖 `SolverOptions`（仅在显式传 `rtol/atol` 时设置）；`bma.compute.cfl` 默认 safety 0.45→0.9。PDE 输出点数 51→201 保持不变。工具名/必填参数/spec 均不变。
-- **知识库**：archetype/principle 的 `id` 稳定；删除或重命名按 MINOR 记录在 CHANGELOG。
+- **0.20.0（pybma 自适应派发，MINOR）**：新增 `pybma/schedule.py`（`CostModel`/`lpt_order`/`makespan`/`plan_batch`）与 `pybma plan --tasks` / `pybma run --adaptive`；`journal` 记录增加 `method`/`params_key`（只增字段）；MATLAB 代码、`bma_*` 工具面与 `bma.modelSpec.v1` 不变。
+- **0.21.0（pybma 冷启动校准，MINOR）**：新增 `pybma calibrate`（分层抽样填充耗时台账）与 `pybma run --auto-n`（按 plateau 自动选并发度）；cli 内部重构出 `_load_tasks`/`_stratified_sample`/`_execute`（行为不变）；MATLAB 代码、`bma_*` 工具面与 `bma.modelSpec.v1` 不变。
+- **0.22.0（运行摘要，MINOR）**：新增 `pybma/report.py`（`pybma.digest.v1` JSON + Markdown）与 `pybma report` 子命令、`pybma run --digest`；Markdown 可直接作为 `bma_report_build` 的 `extra_sections_json`；MATLAB 代码、`bma_*` 工具面与 `bma.modelSpec.v1` 不变。
+- **0.23.0（依赖调度，MINOR）**：`Task` 增加可选 `depends_on`；新增 `pybma/dag.py`（`validate`/`topo_order`/`run_dag`）与 `pybma run --dag`；上游失败时下游返回 `state=SKIPPED`、`error.code=PYBMA_UPSTREAM_FAILED`（新增状态值，属只增）；MATLAB 代码、`bma_*` 工具面与 `bma.modelSpec.v1` 不变。
+- **1.0.0（pybma 编排层总目标达成，MAJOR-里程碑）**：新增 `pybma/cache.py`（内容寻址指纹与命中验证）、`pybma run --reuse/--no-cache`、`pybma cache stats|clear`、`dag.precheck/fingerprints`；`TaskResult.state` 新增 `CACHED`（只增）；修复 `run_dag` 在全部命中时误判 `SKIPPED` 的缺陷。`bma_*` 工具面、`bma.modelSpec.v1`、MATLAB 代码均不变——升级对既有建模流程无破坏性影响。
+- **1.1.0（内核并行，MINOR）**：`bma.fit.estimate` 新增可选 `options.parallel`（`auto|off|N`，默认 auto，分批并行且批大小受 `early_stop_min_starts` 约束，早停语义与串行一致）；`bma.model.simulate` 新增可选 `oscillation`（默认 true，行为不变）；`bma.fit.simulatePredictions` 在拟合路径关闭振荡指标。并行与串行结果逐位一致；时间守卫下的触发时刻可能不同，需要逐位复现时用 `parallel:'off'`。`bma_*` 工具名/必填参数不变，`bma.modelSpec.v1` 不变。
+- **1.1.1（并行池规模修复，PATCH）**：`bma.fit.estimate` 的并行池按批大小创建（`parpool('Processes', nWorkers)`），不再沿用 MATLAB 默认的 8 worker；已有池时不重建。
+- **1.2.0（批量仿真并行，MINOR）**：`bma_model_simulate_cases` 支持 `options.parallel = auto|off|N`（默认 auto，上限 8，受 PCT 授权约束），在同一个 MATLAB 进程内用 `parfor` 并行仿真；返回只增 `n_workers`/`parallel_note`；汇总 CSV/图仍在主进程串行执行。
+- **1.3.0（多核能力收口，MINOR）**：`bma_model_simulate_cases` 的 `parallel` 语义收口（auto=min(场景数,8,核数)，显式 N 仅受场景数与核数约束）；`pybma plan` 新增 `inner_workers_max`/`suggested_processes`/`oversubscription_warning`，避免 pybma 池 × parfor 超订；工具名/必填参数/`bma.modelSpec.v1` 不变。
+- **1.4.0（批量仿真回传体积优化，MINOR）**：`bma_model_simulate_cases` 并行分支在 worker 内打包统计量与降采样轨迹（约 32 KB/例），不再回传整条轨迹；汇总 CSV 的 min/max 仍用全量 Y；工具名/必填参数/`bma.modelSpec.v1` 不变。
+- **1.4.1（README 重组与清单纳入 pybma，PATCH）**：README 重新整理；`MANIFEST.sha256` 纳入 `pybma/`；无工具/spec 变化。
+- **1.4.2（相图轴范围守卫，PATCH）**：新增 `bma.plot.phaseLimits` 与 `bma.plot.internal.paddedRange`；`bma.plot.phase`/`phase3d` 的轴范围由数据包围盒决定，被请求范围切到轨迹时扩展并发 `bma:plot:axisExpanded`；工具名/必填参数/spec 不变。
+- **1.4.3（figure 布局冒烟，PATCH）**：新增 `bma.plot.checkFigure`/`checkLayout`，导出前打印并检查 axes/data/legend bbox，写 `<png>.layout.json`；`bma_model_simulate`/`bma_advanced_solve` 返回只增 `figure_layouts`/`figure_layout_warnings`；工具名/必填参数/spec 不变。
+- **1.5.0（子代理委派，MINOR）**：agent preset 新增 `delegation` 组（`subagent` / `subagent_fork` / `list_agents` / `send_message` / `wait_agent`）；子代理默认继承当前 preset revision，适合一文献一 `work_dir` 并行；每子代理独立启动 MATLAB。`bma_*` 工具名/必填参数/`bma.modelSpec.v1` 不变；现有会话保持启动时 revision，新会话生效。
+- **1.6.0（场计算后端策略 + dt 收紧，MINOR）**：新增 `bma.compute.gpuProbe`/`cfl`/`plan` 与 `bma.pde.stencil`/`stencilRun`（显式 2D/3D 场引擎，CPU/GPU）；`pde.solver` 增加可选值 `stencil`，`auto` 从“等同 toolbox”改为按规模/CFL/显存选择，新增可选 `pde.grid.n`；返回只增 `res.plan`；`bma_model_simulate` 默认 `rtol` 1e-6→1e-7（后于 1.6.3 撤销）、原生 PDE 默认输出点 51→201；`bma_model_fit` 多起点并行每 worker 限 1 个 BLAS 线程。`bma_*` 工具名/必填参数/`bma.modelSpec.v1` 不变。
+- **1.6.1（PDE 时间预算，PATCH）**：`bma_pde_simulate` 的 `max_seconds` 默认 300→1800、RPC `timeoutMs` 30→90 分钟；`res.budget` 只增 `enforced`（toolbox=false，stencil=true）；超时告警明确“可能是未收敛中间态”；工具名/必填参数/spec 不变。
+- **1.6.2（禁止擅自降维，PATCH）**：`bma.compute.plan` 的 `need_fit` 分支不再返回 `mol`；`dim>=2` 且需要拟合时保持 `pde_toolbox` 并给出 warning（如需参数估计，应显式建立观测/降阶模型，禁止擅自转 1D）；`docs/MODELING_METHODOLOGY.md` 新增硬规则；工具名/必填参数/spec 不变。
+- **1.6.3（撤销 dt 收紧，PATCH）**：`bma_model_simulate` 默认 `rtol` 回到 1e-6；原生 PDE 不再默认覆盖 `SolverOptions`（仅在显式传 `rtol/atol` 时设置）；`bma.compute.cfl` 默认 safety 0.45→0.9；PDE 输出点数 51→201 保持不变；工具名/必填参数/spec 不变。
 - **1.7.0（公式层恢复，MINOR）**：新增工具 `bma_literature_equations`（RPC `literature.equations`，共 26 个工具）与 MATLAB 函数 `bma.io.extractPdfMath`；`bma.io.ingest` 新增 MATLAB 层可选参数 `Equations`（auto/always/never）、`EquationPages`、`EquationDpi`、`MaxEquationCrops`，返回只增 `math_ok/math_broken/math_verdicts/math_crop_count/math_crops/math_pages_scanned/math_pages_total/math_report_path/math_manifest_path/math_equations_path/math_dir/math_warnings`；新增产物 `<run_dir>/literature/<doc>/equations/`（crops + math_report.json + math_manifest.json + equations.md）。工具名/必填参数/旧返回字段不变，`bma.modelSpec.v1` 不变。
+- **1.7.1（一致性收口，PATCH）**：persona 接入 1.7 公式层、0.18 证据核验与 1.6.2 禁止擅自降维规则；README/VERSIONING/TOOL_REFERENCE/DESIGN/ACCEPTANCE 同步平台层表述；无工具名/必填参数/返回字段变化，`bma.modelSpec.v1` 与 MATLAB 科学代码不变。
+- **1.7.2（BLIND-LIT 公式裁图封印补漏，PATCH）**：`bma.io.extractPdfMath` 新增可选 `RunDir`，渲染前调用 `bma.blind.enforceSeal`；`literature.equations` 工具自动传当前 run_dir，受封印主文献 PDF 返回 `BMA_SEALED` 且不生成裁图；工具名/必填参数/返回字段/`bma.modelSpec.v1` 不变，非盲建调用行为不变。
+- **1.8.0（BLIND-LIT 嵌套自检，MINOR）**：协议 `rules_version=0.18.0` 新增嵌套 `small`/`large` 自检、`min_small_rounds=5`/`min_large_rounds=4`、失败提交 `attempts`（不占轮次）、issue `level`/`rebuild_attempts` 与 `fix_kind:"rebuild"`；`bma_blind_start` 增可选 `min_small_rounds`/`min_large_rounds`，`bma_blind_check action:"round"` 增可选 `round.scope`，返回只增 `small_rounds_completed`/`large_rounds_completed`/`attempts`/`model_rebuilds` 等字段；旧协议按原单一 `rounds`/`min_rounds` 兼容，`bma.modelSpec.v1` 不变。
+- **1.9.0（BLIND-LIT 每个大自检内嵌小自检，MINOR）**：协议 `rules_version=0.19.0` 要求每个 `large` 自检内嵌至少 5 轮新的干净小自检（大自检仍至少 4 轮，合计 20 轮小自检），新增 `large_rounds[].nested_small_rounds` 与 `small_since_large`/`per_large_small`；0.18.0 旧协议保持全局 5/4 兼容；工具名/必填参数/`bma.modelSpec.v1` 不变。
+- **知识库**：archetype/principle 的 `id` 稳定；删除或重命名按 MINOR 记录在 CHANGELOG。

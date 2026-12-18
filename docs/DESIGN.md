@@ -47,6 +47,18 @@
 4. **溯源是硬约束**：文献抽取结果带 `section_id` + `quote` 偏移；模型规格每个参数必须标注 `evidence`（measured/estimated/assumed/fitted）；报告强制渲染证据表。
 5. **可自纠错的校验层**：`bma_model_validate` 给出结构化错误码与修复提示，agent 据此迭代修改 spec，直到通过。这是自主性的关键闭环。
 
+### 1.1 当前平台层（0.18–1.7 更新）
+
+上面的架构图保留了 v1 最小闭环：DSH 推理 + MATLAB 计算。当前 1.7.x 实际运行还增加了以下平台层，职责仍不改变“MATLAB 是唯一科学计算与校验真相源”的约束：
+
+- **DSH preset**：26 个工具（25 个 `bma_*` + `matlab_status`）、5 个 skills、`delegation` 组（`subagent` / `subagent_fork` / `list_agents` / `send_message` / `wait_agent`）。
+- **Node bridge**：control server + heavy worker 双进程、协作/硬取消、空闲回收、工具参数与返回摘要。
+- **MATLAB 内核**：在原有 spec/model/fit/validate/plot/report/io/kb/server 之外，新增 `+evidence`、`+compute`（`gpuProbe`/`cfl`/`plan`）与显式 stencil 场引擎；`bma_pde_simulate` 的 `solver=auto` 可按规模选择 Toolbox 或 stencil；`bma.io.ingest` 能诊断公式层并产出 `equations/` 裁图。
+- **`pybma` Python 编排层**：并发池、DAG 依赖、断点续跑、内容寻址复用（`--reuse` 默认关闭）、自适应派发与 digest/SQLite 索引；它只调度，不重实现 spec 校验或科学计算。
+- **当前硬约束**：证据 quote 逐字核验；公式层不可信时禁止使用 `text.txt` 公式文本；多维场不得擅自降为 1D（1.6.2）；所有质量门豁免必须留痕；BLIND-LIT 的封印、严格/建议词表与停止门按 `docs/BLIND_PROTOCOL.md` 执行。
+
+详细的工具面见 `docs/TOOL_REFERENCE.md`，编排层见 `docs/PY_ORCHESTRATION.md`，版本兼容性见 `docs/VERSIONING.md`。
+
 ---
 
 ## 2. 目录结构
@@ -185,7 +197,7 @@ ODE 组装：`d x_i / dt = sum_r S[i,r] * v_r`。若某变量无 `initial`，默
 - **时间**：`time.unit` 必须是真实时间单位；`De` 单位按 length²/time 换算到 `extent.unit²/time.unit`，因此 `um^2/s` + `h` 合法（kex=De/dx²）。
 - **元数据**：`m.pde` / `metadata.pde` 记录 `geometry/n/dx/faces/expander_version/expander_sha256`；报告增加“2B. PDE 离散与边界条件”，模型卡记录 `pde`。
 - **限制**：2D 矩形、自由边界、对流/变系数张量、DAE+PDE 不在 0.7.0；`approximation` 会写入报告局限，不得假装任意几何。
-- **0.8.0 原生 PDE Toolbox 分支**：`pde.dim=2|3` + `pde.solver="toolbox"` 时 **不展开 MOL**，由 `bma_pde_simulate` 直接建 PDE Toolbox 模型：2D `domain.geometry=rectangle{size}/circle{radius}/polygon{points}`，3D `box{size}` 或 `stl{file}`；`pde.mesh.hmax/hgrad`、`pde.bc[].edge`（2D）/`face`（3D）、`pde.probes[{id,species,x,y,z?}]`；`max_dof/max_seconds` 预算门。该分支只做仿真/场输出，不进入 ODE fit/identifiability 状态向量；需要参数估计时降维为 1D MOL。
+- **0.8.0 原生 PDE Toolbox 分支**：`pde.dim=2|3` + `pde.solver="toolbox"` 时 **不展开 MOL**，由 `bma_pde_simulate` 直接建 PDE Toolbox 模型：2D `domain.geometry=rectangle{size}/circle{radius}/polygon{points}`，3D `box{size}` 或 `stl{file}`；`pde.mesh.hmax/hgrad`、`pde.bc[].edge`（2D）/`face`（3D）、`pde.probes[{id,species,x,y,z?}]`；`max_dof/max_seconds` 预算门。该分支只做仿真/场输出，不进入 ODE fit/identifiability 状态向量；需要参数估计时须与用户确认并显式建立观测/降阶模型（**不得擅自转 1D**），否则在报告中明确未做参数估计。
 
 ### 3.4 样例（节选，完整样例见 `spec/examples/`）
 
